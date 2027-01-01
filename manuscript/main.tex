@@ -14,6 +14,8 @@
 \usepackage[hidelinks]{hyperref}
 \usepackage{setspace}
 
+\graphicspath{{../figures/}{figures/}}
+
 \definecolor{navy}{HTML}{0F4C81}
 \definecolor{slate}{HTML}{334155}
 
@@ -47,14 +49,14 @@
 
 \begin{abstract}
 \noindent
-Urban water distribution systems face two simultaneous operational threats that utilities typically monitor through disconnected software stacks. Physical pipe deterioration produces severe non-revenue water losses worldwide, while the expansion of supervisory control and data acquisition telemetry exposes booster pumps, motorized valves, and pressure meters to stealthy false data injection attacks. Purely data-driven anomaly detectors struggle to distinguish a genuine main break from a maliciously spoofed pressure reading of equal amplitude, forcing operators to choose between costly field dispatches and unsafe automated control overrides. This study presents HydroPI-GNN, a physics-informed graph neural network framework that embeds conductance-weighted pipe topology, nodal mass continuity, and nonlinear Hazen-Williams energy conservation directly into neural state estimation and residual diagnostics. To separate physical pipe bursts from cyber telemetry spoofing under realistic sparse metering, we formulate a leave-one-sensor-out Multi-Hop Hydraulic Consistency Ratio evaluated across hydraulically closest active meters rather than immediate topological hops. We validate HydroPI-GNN across four reproducible experimental benchmarks spanning the official BATADAL C-Town cyber-attack suite, the BattLeDIM L-Town leakage catalog, and coupled EPANET hydraulic-cyber stress tests with systematic sensor occlusion up to 60 percent meter dropout. On the held-out BATADAL test set, HydroPI-GNN detects all seven cyber attacks with a composite score of 0.9235 and a time-to-detection score of 0.9714 at 0.021 milliseconds per hourly step. On the 785-node BattLeDIM L-Town network, HydroPI-GNN achieves a 69.4-fold inference speedup over EPANET, records the highest 2018 leak detection F1 score of 0.8682, and increases out-of-year 2019 spatial localization accuracy within 300 meters by tenfold relative to an unconstrained graph neural network. In coupled burst-versus-spoofing trials, the Multi-Hop Hydraulic Consistency Ratio attains a discrimination area under the receiver operating characteristic curve of 0.8646 and cuts dangerous false quarantines of real pipe bursts by 71.4 percent compared to multilayer perceptron and principal component baselines, while physics regularization reduces Hazen-Williams energy violations by more than fourteenfold across all sensor occlusion levels.
+Urban water distribution systems face two simultaneous operational threats that utilities typically monitor through disconnected software stacks. Physical pipe deterioration produces severe non-revenue water losses worldwide, while the expansion of supervisory control and data acquisition telemetry exposes booster pumps, motorized valves, and pressure meters to stealthy false data injection attacks (FDIAs). Purely data-driven anomaly detectors struggle to distinguish a genuine main break from a maliciously spoofed pressure reading of equal amplitude, forcing operators to choose between costly field dispatches and unsafe automated control overrides. This study presents HydroPI-GNN, a physics-informed graph neural network framework that embeds conductance-weighted pipe topology, nodal mass continuity, and nonlinear Hazen-Williams energy conservation directly into neural state estimation and residual diagnostics. To separate physical pipe bursts from cyber telemetry spoofing under realistic sparse metering, we formulate a leave-one-sensor-out Multi-Hop Hydraulic Consistency Ratio (MH-HCR) evaluated across hydraulically closest active meters rather than immediate topological hops. We validate HydroPI-GNN across four reproducible experimental benchmarks spanning the official BATADAL C-Town cyber-attack suite, the BattLeDIM L-Town leakage catalog, and coupled EPANET hydraulic-cyber stress tests with systematic sensor occlusion up to 60 percent meter dropout. On the densely metered held-out BATADAL test set, HydroPI-GNN remains competitive with unconstrained graph autoencoders by detecting all seven cyber attacks with a composite score of 0.9235 (versus 0.9275 for Vanilla GNN) and a tied time-to-detection score of 0.9714 at 0.021 milliseconds per hourly step, while delivering decisive gains under sparse metering and fault discrimination. On the 785-node BattLeDIM L-Town network, HydroPI-GNN achieves a 69.4-fold inference speedup over EPANET, records the highest 2018 leak detection F1 score of 0.8682, and increases out-of-year 2019 spatial localization accuracy within 300 meters by tenfold relative to an unconstrained graph neural network. In coupled burst-versus-spoofing trials, MH-HCR attains a discrimination area under the receiver operating characteristic curve of 0.8646 and cuts dangerous false quarantines of real pipe bursts by 71.4 percent compared to multilayer perceptron and principal component baselines, while physics regularization reduces dimensionless Hazen-Williams energy violations by more than fourteenfold across all sensor occlusion levels.
 \end{abstract}
 
 \section{Introduction and Problem Statement}
 
 Municipal drinking water distribution networks rank among the most extensive and capital-intensive civil infrastructures in modern cities. Despite steady investment in treatment capacity and trunk mains, global utilities lose an estimated 126 billion cubic meters of treated water every year as non-revenue water, corresponding to roughly 39 billion US dollars in direct annual losses \cite{liemberger2019}. Chronic background seepage and sudden pipe bursts make up the largest share of this deficit. Beyond direct revenue loss, physical leakage inflates pumping electricity demand, accelerates fatigue across aging pressurized mains, and compromises potable water pressure during dry seasons. In rapidly growing tropical metropolitan corridors across Southeast Asia, utility non-revenue water levels often exceed 30 percent, yet full physical pipe replacement remains fiscally slow at municipal scale.
 
-At the same time, water utilities have digitized field operations by linking programmable logic controllers, variable-speed booster pumps, pressure-reducing valves, and pressure loggers over supervisory control and data acquisition networks. Remote automation improves pressure regulation and energy efficiency, yet it also introduces an exposed cyber-physical attack surface \cite{cardenas2011,taormina2018batadal}. Adversaries who compromise field controllers or telemetry links can execute false data injection attacks that alter reported tank levels, pump flowrates, or junction pressures while preserving syntactically normal network packets \cite{liu2011}. Replay and polyline concealment schemes can disguise unauthorized pump activations or valve overrides long enough to trigger tank overflows, supply depressurization, or chemical dosing failures \cite{taormina2019cpa}.
+At the same time, water utilities have digitized field operations by linking programmable logic controllers, variable-speed booster pumps, pressure-reducing valves (PRVs), and pressure loggers over supervisory control and data acquisition networks. Remote automation improves pressure regulation and energy efficiency, yet it also introduces an exposed cyber-physical attack surface \cite{cardenas2011,taormina2018batadal}. Adversaries who compromise field controllers or telemetry links can execute false data injection attacks (FDIAs) that alter reported tank levels, pump flowrates, or junction pressures while preserving syntactically normal network packets \cite{liu2011}. Replay and polyline concealment schemes can disguise unauthorized pump activations or valve overrides long enough to trigger tank overflows, supply depressurization, or chemical dosing failures \cite{taormina2019cpa}.
 
 A central diagnostic ambiguity arises whenever physical failures and cyber intrusions coexist inside a single control room. Viewed through an isolated pressure gauge, a sudden four-meter pressure drop caused by an adjacent main break looks statistically identical to a malicious four-meter negative bias injected into that sensor stream. Existing utility software handles these threats in separate silos. Leakage analytics packages monitor statistical pressure residuals or perform offline hydraulic calibration \cite{puust2010,romeroben2023}, whereas industrial security tools inspect packet signatures and endpoint traffic without solving hydraulic conservation laws. When a black-box machine learning detector raises an alarm on a pressure anomaly, human operators face a high-stakes classification dilemma. Treating a spoofed sensor as a genuine burst dispatches repair crews unnecessarily and can induce automated pressure-reducing valves to over-pressurize intact zones, while quarantining a valid sensor during a real main break delays isolation and magnifies structural flood damage.
 
@@ -82,7 +84,7 @@ Graph convolutional architectures \cite{kipf2017} match the relational structure
 
 Drawing on the physics-informed neural network framework established by Raissi et al. \cite{raissi2019}, recent water-informatics research has embedded hydraulic conservation equations directly into graph message passing. Ashraf et al. \cite{ashraf2024} developed physics-informed graph neural networks that emulate EPANET hydraulic state estimation using iterative message passing regularized by nodal continuity and friction equations. Mu et al. \cite{mu2025} presented ST-GPINN, integrating hydraulic flow balance and chlorine decay equations into a spatio-temporal graph model that preserves predictive accuracy under heavy sensor occlusion. More recently, Wan et al. \cite{wan2026} formulated a flow-space decomposed physics-informed graph neural surrogate that guarantees exact flow conservation under shifted demands by separating demand-driven particular solutions from cycle-space loop circulations.
 
-Despite rapid progress in hydraulic emulation and water-quality forecasting, existing physics-informed graph neural models treat physical leakage diagnosis and cyber intrusion defense as separate problems. No published architecture exploits physics-constrained graph residuals to simultaneously localize non-revenue water leaks across unmeasured junctions and separate physical pipe bursts from amplitude-matched cyber sensor spoofing under sparse metering. The methodology detailed next bridges this gap.
+Despite rapid progress in hydraulic emulation and water-quality forecasting, existing physics-informed graph neural models treat physical leakage diagnosis and cyber intrusion defense as separate problems. To our knowledge, no published architecture exploits physics-constrained graph residuals to simultaneously localize non-revenue water leaks across unmeasured junctions and separate physical pipe bursts from amplitude-matched cyber sensor spoofing under sparse metering. The methodology detailed next bridges this gap.
 
 \section{Methodology}
 
@@ -155,13 +157,20 @@ with regularization floor $\epsilon = 0.08$ m. When a genuine pipe burst depress
 
 \subsection{Specialization for Multivariate SCADA Cyber Defense and PRV-Aware Leak Localization}
 
-Two operational deployments require tailored adaptations of the core architecture. First, when monitoring heterogeneous SCADA telemetry combining tank levels, binary pump statuses, pump flowrates, valve states, and pressures (as in BATADAL C-Town), next-step temporal forecasting produces excessive false alarms during normal discrete PLC pump switches. We therefore instantiate HydroPI-GNN as a contemporaneous conductance-weighted graph autoencoder operating on current sensor states and one-hour deltas $[x_t, x_t - x_{t-1}, x_{t-1}]$ mapped onto their physical C-Town nodes, trained with pump status-flow coupling and graph Laplacian energy penalties. Its reconstruction score is fused with normal-calibrated physical invariant residuals covering tank volumetric continuity, pump-station head-flow curves, valve head drops, and binary pump-flow coupling.
+Two operational deployments require tailored adaptations of the core architecture. First, when monitoring heterogeneous SCADA telemetry combining tank levels, binary pump statuses, pump flowrates, valve states, and pressures (as in BATADAL C-Town), next-step temporal forecasting produces excessive false alarms during normal discrete PLC pump switches. We therefore instantiate HydroPI-GNN as a contemporaneous conductance-weighted graph autoencoder operating on current sensor states and one-hour deltas $[x_t, x_t - x_{t-1}, x_{t-1}]$ mapped onto their physical C-Town nodes, trained with pump status-flow coupling and graph Laplacian energy penalties. Its median-normalized graph reconstruction score $\tilde{s}_{\text{GNN}}(t)$ is fused with the median-normalized hydraulic invariant residual score $\tilde{s}_{\text{phys}}(t)$ (covering tank volumetric continuity, pump-station head-flow curves, valve head drops, and binary pump-flow coupling) through the convex combination
 
-Second, for long-horizon spatial leak localization on multi-zone networks with pressure-reducing valves (as in BattLeDIM L-Town), feeding potentially faulted pressures into a spatial interpolator can mask persistent leaks. We therefore train HydroPI-GNN in boundary-driven mode using strictly leak-free inputs (reservoir boundaries, tank level, diurnal phase, and day-of-week) to predict the expected healthy pressure field, and localize incremental pressure drops $\Delta \mathbf{z}$ via a pressure-reducing-valve-aware hydraulic Green's function sensitivity matrix $\mathbf{S}_G \in \mathbb{R}^{|\mathcal{S}| \times N}$. Specifically, we invert the grounded Hazen-Williams conductance Laplacian $\mathbf{L}_G = \mathbf{B}\operatorname{diag}(g)\mathbf{B}^{\top}$ with fixed-head Dirichlet boundaries pinned at reservoirs, tanks, and valve or pump outlets to respect pressure-zone isolation. Combining Green's function cosine matching with localized conductance interpolation and 150-meter spatial non-maximum suppression produces distinct candidate field inspection zones across all 785 junctions.
+\begin{equation}
+s_{\text{total}}(t) = (1 - \alpha)\,\tilde{s}_{\text{GNN}}(t) + \alpha\,\tilde{s}_{\text{phys}}(t)
+\label{eq:batadal_fusion}
+\end{equation}
+
+where $\alpha \in [0, 1]$ is the physics fusion weight selected strictly on the validation split.
+
+Second, for long-horizon spatial leak localization on multi-zone networks with PRVs (as in BattLeDIM L-Town), feeding potentially faulted pressures into a spatial interpolator can mask persistent leaks. We therefore train HydroPI-GNN in boundary-driven mode using strictly leak-free inputs (reservoir boundaries, tank level, diurnal phase, and day-of-week) to predict the expected healthy pressure field, and localize incremental pressure drops $\Delta \mathbf{z}$ via a PRV-aware hydraulic Green's function sensitivity matrix $\mathbf{S}_G \in \mathbb{R}^{|\mathcal{S}| \times N}$. Specifically, we invert the grounded Hazen-Williams conductance Laplacian $\mathbf{L}_G = \mathbf{B}\operatorname{diag}(g)\mathbf{B}^{\top}$ with fixed-head Dirichlet boundaries pinned at reservoirs, tanks, and valve or pump outlets to respect pressure-zone isolation. Combining Green's function cosine matching with localized conductance interpolation and 150-meter spatial non-maximum suppression produces distinct candidate field inspection zones across all 785 junctions.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\textwidth]{../figures/fig1_network_topology.pdf}
+\includegraphics[width=\textwidth]{fig1_network_topology.pdf}
 \caption{Physical network topologies and sparse pressure sensor layouts parsed from EPANET models for (a) the 396-node C-Town benchmark used in Experiments 1, 3, and 4 and (b) the 785-node L-Town benchmark used in Experiment 2. Nodes are colored by elevation, with storage tanks, reservoirs, and metered pressure junctions highlighted.}
 \label{fig:networks}
 \end{figure}
@@ -172,7 +181,7 @@ All experiments were implemented in PyTorch and executed on a single NVIDIA GeFo
 
 Experiment 1 evaluates unsupervised cyber-physical intrusion detection on the official BATADAL C-Town benchmark \cite{taormina2018batadal}. Models train exclusively on the 8,761 normal hourly records of Dataset 03. Moving-average windows, physics fusion weights, and anomaly thresholds are calibrated strictly on Dataset 04 containing Attacks 1 through 7, and final metrics are reported with zero data leakage on the held-out Test Dataset covering 2,089 hours and Attacks 8 through 14. Alongside precision, recall, F1 score, and area under the receiver operating characteristic curve (AUROC), we report the official BATADAL composite score $S = 0.5(S_{\text{TTD}} + S_{\text{CLF}})$, where $S_{\text{TTD}}$ measures normalized detection earliness across all seven test attacks and $S_{\text{CLF}} = 0.5(\text{TPR} + \text{TNR})$ measures balanced hourly classification accuracy.
 
-Experiment 2 evaluates real-world non-revenue water detection and spatial leak localization on the BattLeDIM L-Town benchmark \cite{vrachimis2022} over two years of hourly-aggregated SCADA measurements across 33 pressure sensors. Models train on 1,577 low-leakage baseline hours from 2018, evaluate burst detection across the full 2018 record, and perform out-of-year spatial localization across all 19 distinct new pipe bursts occurring in 2019 using shortest hydraulic pipe distance to the true leaking pipe endpoints. We also benchmark per-step neural inference latency against compiled EPANET 2.2.
+Experiment 2 evaluates real-world non-revenue water detection and spatial leak localization on the BattLeDIM L-Town benchmark \cite{vrachimis2022} over two years of hourly-aggregated SCADA measurements across 33 pressure sensors. Models train on 1,577 low-leakage baseline hours from 2018, evaluate burst detection across the full 2018 record, and perform out-of-year spatial localization across all 19 distinct new pipe bursts occurring in 2019. Localization error is measured by Mean Top-1 distance (shortest hydraulic pipe distance from the top-ranked candidate junction to the true leaking pipe endpoints) and Best-of-Top-10 distance (minimum shortest pipe distance achieved by the closest candidate among the top 10 spatially separated 150-meter inspection zones, averaged across all 19 bursts). We also benchmark per-step neural inference latency against compiled EPANET 2.2.
 
 Experiment 3 tests joint discrimination between normal operation, physical pipe bursts, and stealthy cyber false data injection attacks on C-Town using EPANET 2.2 pressure-driven simulations with 32 distributed pressure sensors. Normal training trajectories span seven randomized demand scaling regimes from 0.86 to 1.14 times nominal load with additive Gaussian measurement noise ($\sigma = 0.05$ m). Physical bursts are simulated via Torricelli emitters across 24 candidate junctions with breach diameters between 50 and 95 millimeters, yielding 24 observable burst snapshots with a median peak pressure drop of 9.01 meters. Crucially, the 24 stealthy cyber false data injection scenarios sample their injected sensor bias magnitudes directly from the exact empirical burst-drop distribution so amplitude-only detectors cannot distinguish the two fault classes. We also test concurrent compound scenarios combining an active burst with simultaneous telemetry spoofing on another meter.
 
@@ -182,46 +191,48 @@ Experiment 4 quantifies hydraulic state reconstruction resilience and physical f
 
 \subsection{Experiment 1 Cyber-Physical Attack Detection on BATADAL}
 
-Table~\ref{tab:exp1} summarizes zero-leakage performance across all four methods on the held-out BATADAL Test Dataset (Attacks 8 through 14), and Figure~\ref{fig:batadal} presents the continuous detection trace and comparative metrics. Switching from next-step forecasting to contemporaneous graph reconstruction eliminates false positives during discrete PLC pump switching and yields substantial gains over non-graph baselines. PCA squared prediction error records a composite score $S$ of 0.8493 and an F1 score of 0.6338 due to slow detection on concealed replay Attack 8 (12-hour delay) and elevated false alarms (TNR of 0.9369). The dense autoencoder improves precision to 0.9479 and raises $S$ to 0.8882, yet still incurs an 11-hour delay on Attack 8 and misses 32.9 percent of active attack hours.
+Table~\ref{tab:exp1} summarizes zero-leakage performance across all four methods on the held-out BATADAL Test Dataset (Attacks 8 through 14), and Figure~\ref{fig:batadal} presents the continuous detection trace and comparative metrics. Switching from next-step forecasting to contemporaneous graph reconstruction eliminates false positives during discrete PLC pump switching and yields substantial gains over non-graph baselines. Principal component analysis squared prediction error (PCA SPE) records a composite score $S$ of 0.8493 and an F1 score of 0.6338 due to slow detection on concealed replay Attack 8 (12-hour delay) and elevated false alarms (true negative rate, TNR, of 0.9369). The dense autoencoder improves precision to 0.9479 and raises $S$ to 0.8882, yet still incurs an 11-hour delay on Attack 8 and misses 32.9 percent of active attack hours.
 
 \begin{table}[H]
 \centering
-\caption{Zero-leakage cyber-physical attack detection results on the held-out BATADAL C-Town Test Dataset covering Attacks 8 through 14.}
+\caption{Zero-leakage cyber-physical attack detection results on the held-out BATADAL C-Town Test Dataset covering Attacks 8 through 14. Higher values are better across all columns, and tied best values are highlighted in bold.}
 \label{tab:exp1}
-\small
-\begin{tabular}{lccccccc}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lcccccccc}
 \toprule
-Model & $S$ (Total) & $S_{\text{TTD}}$ & $S_{\text{CLF}}$ & F1 & Precision & Recall & AUROC \\
+Model & $S$ & $S_{\text{TTD}}$ & $S_{\text{CLF}}$ & F1 & Prec. & Rec. & TNR & AUROC \\
 \midrule
-PCA SPE & 0.8493 & 0.9377 & 0.7609 & 0.6338 & 0.6919 & 0.5848 & 0.8706 \\
-Dense Autoencoder & 0.8882 & 0.9454 & 0.8309 & 0.7856 & 0.9479 & 0.6708 & 0.8912 \\
-Vanilla GNN & \textbf{0.9275} & \textbf{0.9714} & \textbf{0.8835} & \textbf{0.8522} & 0.9407 & \textbf{0.7789} & \textbf{0.9417} \\
-HydroPI-GNN (Proposed) & 0.9235 & \textbf{0.9714} & 0.8755 & 0.8405 & 0.9339 & 0.7641 & 0.9284 \\
+PCA SPE & 0.8493 & 0.9377 & 0.7609 & 0.6338 & 0.6919 & 0.5848 & 0.9369 & 0.8706 \\
+Dense Autoencoder & 0.8882 & 0.9454 & 0.8309 & 0.7856 & \textbf{0.9479} & 0.6708 & \textbf{0.9911} & 0.8912 \\
+Vanilla GNN & \textbf{0.9275} & \textbf{0.9714} & \textbf{0.8835} & \textbf{0.8522} & 0.9407 & \textbf{0.7789} & 0.9881 & \textbf{0.9417} \\
+HydroPI-GNN (Proposed) & 0.9235 & \textbf{0.9714} & 0.8755 & 0.8405 & 0.9339 & 0.7641 & 0.9869 & 0.9284 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Both graph autoencoders deliver a major leap in detection earliness and balanced accuracy, identifying all seven held-out test attacks with zero-hour instantaneous latency on Attacks 8, 9, 10, 11, 12, and 13, and a 6-hour delay solely on Attack 14 (a subtle signal manipulation on Tank 4 leading to overflow in Tank 6). HydroPI-GNN achieves $S = 0.9235$, $S_{\text{TTD}} = 0.9714$, F1 of 0.8405, TNR of 0.9869, and AUROC of 0.9284 in 0.0213 milliseconds per hourly step, outperforming PCA by 0.0742 and Dense Autoencoder by 0.0353 on composite score $S$. Notably, under BATADAL's fully observed telemetry with zero missing sensors, Vanilla GNN attains a marginally higher $S$ of 0.9275 than HydroPI-GNN (0.9235) because the validation-selected physics fusion weight ($\alpha = 0.60$) slightly up-weighted noisy linearized tank-balance residuals on Dataset 04. This highlights an important empirical nuance. When all SCADA channels are densely observed and stationary, unconstrained graph autoencoders already capture cross-sensor correlations well, whereas explicit hydraulic conservation laws yield their decisive advantages under spatial leak localization, burst-versus-cyber disambiguation, and severe sensor occlusion, as demonstrated in Experiments 2 through 4.
+Both graph autoencoders deliver a major leap in detection earliness and balanced accuracy, identifying all seven held-out test attacks with zero-hour instantaneous latency on Attacks 8, 9, 10, 11, 12, and 13, and a 6-hour delay solely on Attack 14 (a subtle signal manipulation on Tank 4 leading to overflow in Tank 6). HydroPI-GNN achieves $S = 0.9235$, $S_{\text{TTD}} = 0.9714$, F1 of 0.8405, TNR of 0.9869, and AUROC of 0.9284 in 0.0213 milliseconds per hourly step, outperforming PCA SPE by 0.0742 and Dense Autoencoder by 0.0353 on composite score $S$. Notably, under BATADAL's fully observed telemetry with zero missing sensors, Vanilla GNN attains a marginally higher $S$ of 0.9275 than HydroPI-GNN (0.9235) because the validation-selected physics fusion weight ($\alpha = 0.60$ in Equation~\eqref{eq:batadal_fusion}) slightly up-weighted noisy linearized tank-balance residuals on Dataset 04. This highlights an important empirical nuance. When all SCADA channels are densely observed and stationary, unconstrained graph autoencoders already capture cross-sensor correlations well, whereas explicit hydraulic conservation laws yield their decisive advantages under spatial leak localization, burst-versus-cyber disambiguation, and severe sensor occlusion, as demonstrated in Experiments 2 through 4.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\textwidth]{../figures/fig2_batadal_cyber.pdf}
+\includegraphics[width=\textwidth]{fig2_batadal_cyber.pdf}
 \caption{Experiment 1 evaluation on the held-out BATADAL C-Town Test Dataset showing (a) the continuous HydroPI-GNN physics-graph anomaly score across Attacks 8 through 14 relative to the validation-calibrated threshold and (b) comparative official benchmark metrics across all four models.}
 \label{fig:batadal}
 \end{figure}
 
 \subsection{Experiment 2 Real-World Non-Revenue Water Detection and Localization on BattLeDIM}
 
-Table~\ref{tab:exp2} reports real-world 2018 burst detection and out-of-year 2019 spatial localization across all 19 distinct new pipe bursts on the 785-node L-Town network. For burst detection across 2018, HydroPI-GNN records the highest F1 score (0.8682) and an AUROC of 0.8511, improving over both the MLP baseline (0.8271 AUROC) and raw diurnal sensor residuals (0.8444 AUROC). Measured per-step forward inference latency on L-Town is 0.180 milliseconds for HydroPI-GNN compared to 12.502 milliseconds per hourly hydraulic step for compiled EPANET 2.2, representing a verified 69.4-fold real-time acceleration.
+Table~\ref{tab:exp2} reports real-world 2018 burst detection and out-of-year 2019 spatial localization across all 19 distinct new pipe bursts on the 785-node L-Town network. For burst detection across 2018, HydroPI-GNN records the highest F1 score (0.8682) and an AUROC of 0.8511, virtually tied with Vanilla GNN (0.8516) while outperforming both the MLP baseline (0.8271 AUROC) and raw diurnal sensor residuals (0.8444 AUROC). Measured per-step forward inference latency on L-Town is 0.180 milliseconds for HydroPI-GNN compared to 12.502 milliseconds per hourly hydraulic step for compiled EPANET 2.2, representing a verified 69.4-fold real-time acceleration.
 
 \begin{table}[H]
 \centering
-\caption{Real-world leakage detection (2018) and out-of-year spatial localization across 19 new pipe bursts (2019) on the 785-node BattLeDIM L-Town benchmark.}
+\caption{Real-world leakage detection (2018) and out-of-year spatial localization across 19 new pipe bursts (2019) on the 785-node BattLeDIM L-Town benchmark. Upward arrows denote higher-is-better metrics and downward arrows denote lower-is-better distances. Best-of-Top-10 reports the mean shortest pipe distance achieved by the closest candidate among the top 10 distinct 150-meter inspection zones.}
 \label{tab:exp2}
-\small
+\footnotesize
+\setlength{\tabcolsep}{4pt}
 \begin{tabular}{lcccccc}
 \toprule
-Model & 2018 Det. AUROC & 2018 Det. F1 & Mean Top-1 (m) & Mean Top-10 (m) & Within 300 m & Within 500 m \\
+Model & AUROC $\uparrow$ & F1 $\uparrow$ & Top-1 (m) $\downarrow$ & Best-Top-10 (m) $\downarrow$ & $\le$300 m $\uparrow$ & $\le$500 m $\uparrow$ \\
 \midrule
 Nearest Sensor Diurnal & 0.8444 & 0.8638 & \textbf{566.5} & \textbf{205.3} & \textbf{63.2\%} & \textbf{73.7\%} \\
 MLP Baseline & 0.8271 & 0.8588 & 760.3 & 214.6 & 42.1\% & 52.6\% \\
@@ -231,7 +242,7 @@ HydroPI-GNN (PRV Green's) & 0.8511 & \textbf{0.8682} & 762.5 & 316.0 & 52.6\% & 
 \end{tabular}
 \end{table}
 
-On out-of-year 2019 spatial localization across all 785 junctions, embedding pressure-reducing-valve-aware hydraulic Green's function matching inside HydroPI-GNN produces dramatic gains over unconstrained graph diffusion. Vanilla GNN suffers severe spatial oversmoothing across pressure-zone boundaries, placing only 5.3 percent of bursts within 300 meters (Mean Top-1 error of 1091.4 meters and Mean Top-10 error of 660.3 meters). By respecting PRV Dirichlet boundaries and pipe conductance paths, HydroPI-GNN cuts Mean Top-10 localization error by 52.1 percent down to 316.0 meters and raises localization accuracy within 300 meters tenfold to 52.6 percent (63.2 percent within 500 meters), also surpassing the MLP baseline (42.1 percent within 300 meters).
+On out-of-year 2019 spatial localization across all 785 junctions, embedding PRV-aware hydraulic Green's function matching inside HydroPI-GNN produces dramatic gains over unconstrained graph diffusion. Vanilla GNN suffers severe spatial oversmoothing across pressure-zone boundaries, placing only 5.3 percent of bursts within 300 meters (Mean Top-1 error of 1091.4 meters and Best-of-Top-10 error of 660.3 meters). By respecting PRV Dirichlet boundaries and pipe conductance paths, HydroPI-GNN cuts Best-of-Top-10 localization error by 52.1 percent down to 316.0 meters and raises localization accuracy within 300 meters tenfold to 52.6 percent (63.2 percent within 500 meters), also surpassing the MLP baseline (42.1 percent within 300 meters).
 
 An equally instructive result emerges from comparing HydroPI-GNN against the simple nearest-sensor diurnal heuristic, which achieves a lower Mean Top-1 distance of 566.5 meters (63.2 percent within 300 meters). Two physical properties of the BattLeDIM benchmark explain this gap. First, the nearest-sensor baseline restricts candidate outputs strictly to the 33 pre-installed gauge locations, which sit near several high-flow bursts, whereas HydroPI-GNN ranks all 785 network junctions. Second, BattLeDIM intentionally introduces structural calibration mismatch between the published nominal model L-TOWN.inp and the hidden real-plant model, including perturbed pipe roughnesses and four persistent unfixed 2018 background leaks that remain active throughout 2019. When nominal pipe conductances diverge from field roughnesses, analytical Green's function inversion incurs modest spatial bias, underscoring the value of online roughness calibration during field deployment.
 
@@ -241,28 +252,29 @@ Table~\ref{tab:exp3} and Figure~\ref{fig:hcr} present the core diagnostic contri
 
 \begin{table}[H]
 \centering
-\caption{Joint cyber-physical fault discrimination across Normal, Physical Pipe Burst, and amplitude-matched Stealthy Cyber FDIA regimes on C-Town.}
+\caption{Joint cyber-physical fault discrimination across Normal, Physical Pipe Burst, and amplitude-matched Stealthy Cyber FDIA regimes on C-Town. Upward arrows denote higher-is-better metrics and downward arrows denote lower-is-better error rates.}
 \label{tab:exp3}
-\small
-\begin{tabular}{lccccc}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{lcccccc}
 \toprule
-Model & Anomaly AUROC & Burst vs Cyber AUROC & 3-Class Macro F1 & False Quarantine Rate & Burst Recall \\
+Model & Anom. $\uparrow$ & Burst vs Cyber $\uparrow$ & Macro F1 $\uparrow$ & FQR $\downarrow$ & Burst Rec. $\uparrow$ & Pinpoint $\uparrow$ \\
 \midrule
-PCA SPE & \textbf{1.0000} & 0.7934 & 0.8058 & 29.17\% & 70.83\% \\
-MLP Baseline & 0.9942 & 0.7205 & 0.7952 & 29.17\% & 70.83\% \\
-Vanilla GNN + MH-HCR & 0.9456 & 0.8351 & \textbf{0.8082} & \textbf{8.33\%} & 83.33\% \\
-HydroPI-GNN + MH-HCR & 0.9521 & \textbf{0.8646} & 0.8023 & \textbf{8.33\%} & \textbf{91.67\%} \\
+PCA SPE & \textbf{1.0000} & 0.7934 & 0.8058 & 29.17\% & 70.83\% & N/A \\
+MLP Baseline & 0.9942 & 0.7205 & 0.7952 & 29.17\% & 70.83\% & \textbf{100.00\%} \\
+Vanilla GNN + MH-HCR & 0.9456 & 0.8351 & \textbf{0.8082} & \textbf{8.33\%} & 83.33\% & 83.33\% \\
+HydroPI-GNN + MH-HCR & 0.9521 & \textbf{0.8646} & 0.8023 & \textbf{8.33\%} & \textbf{91.67\%} & 79.17\% \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-HydroPI-GNN coupled with the Multi-Hop Hydraulic Consistency Ratio achieves the highest Burst-versus-Cyber discrimination AUROC of 0.8646, outperforming Vanilla GNN (0.8351), PCA SPE (0.7934), and the non-graph MLP baseline (0.7205, a gain of 14.41 percentage points). Examining the empirical median MH-HCR values confirms the underlying hydraulic physics. Under normal operation, HydroPI-GNN records a median MH-HCR of 1.783. During genuine physical pipe bursts, correlated pressure drops across hydraulically adjacent meters in $\mathcal{S}_k(s^*)$ pull the median MH-HCR down to 1.588. During stealthy cyber spoofing of an individual meter, surrounding gauges remain hydraulically consistent and the median MH-HCR jumps nearly threefold to 4.423.
+HydroPI-GNN coupled with MH-HCR achieves the highest Burst-versus-Cyber discrimination AUROC of 0.8646, outperforming Vanilla GNN (0.8351), PCA SPE (0.7934), and the non-graph MLP baseline (0.7205, a gain of 14.41 percentage points). Examining the empirical median MH-HCR values confirms the underlying hydraulic physics. Under normal operation, HydroPI-GNN records a median MH-HCR of 1.783. During genuine physical pipe bursts, correlated pressure drops across hydraulically adjacent meters in $\mathcal{S}_k(s^*)$ pull the median MH-HCR down to 1.588. During stealthy cyber spoofing of an individual meter, surrounding gauges remain hydraulically consistent and the median MH-HCR jumps nearly threefold relative to physical bursts (2.79-fold, from 1.588 to 4.423, or 2.48-fold relative to normal operation).
 
-From an operational safety standpoint, the confusion matrix in Figure~\ref{fig:hcr}(b) reveals the most consequential advantage. Both PCA SPE and the MLP baseline misclassify 7 of 24 real pipe bursts as cyber attacks, yielding a hazardous False Quarantine Rate of 29.17 percent and reducing physical burst recall to 70.83 percent. By enforcing hydraulic conservation across the pipe graph, HydroPI-GNN lowers the False Quarantine Rate by 71.4 percent relative to non-graph baselines (down to 8.33 percent, or 2 of 24 bursts) while achieving 91.67 percent physical burst recall (22 of 24 bursts correctly identified) and 79.17 percent exact compromised-sensor pinpointing accuracy. Under simultaneous compound events where an active physical burst occurs concurrently with telemetry spoofing elsewhere in the network, HydroPI-GNN flags 29.17 percent of compound cyber intrusions immediately, identifying an open frontier for multi-sensor iterative peeling in future work.
+From an operational safety standpoint, the confusion matrix in Figure~\ref{fig:hcr}(b) reveals the most consequential advantage. Both PCA SPE and the MLP baseline misclassify 7 of 24 real pipe bursts as cyber attacks, yielding a hazardous False Quarantine Rate (FQR) of 29.17 percent and reducing physical burst recall to 70.83 percent. Although the unconstrained MLP attains 100.00 percent single-sensor pinpointing on isolated spoofing events because each input channel maps directly to its own output, it cannot preserve multi-node hydraulic propagation and thus confounds bursts with spoofing. By enforcing hydraulic conservation across the pipe graph, HydroPI-GNN lowers FQR by 71.4 percent relative to non-graph baselines (down to 8.33 percent, or 2 of 24 bursts) while achieving 91.67 percent physical burst recall (22 of 24 bursts correctly identified) and 79.17 percent exact compromised-sensor pinpointing accuracy. Under simultaneous compound events where an active physical burst occurs concurrently with telemetry spoofing elsewhere in the network, HydroPI-GNN flags 29.17 percent of compound cyber intrusions immediately, identifying an open frontier for multi-sensor iterative peeling in future work.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\textwidth]{../figures/fig3_hcr_discrimination.pdf}
+\includegraphics[width=\textwidth]{fig3_hcr_discrimination.pdf}
 \caption{Experiment 3 joint cyber-physical fault separation on C-Town showing (a) empirical distributions of the Multi-Hop Hydraulic Consistency Ratio across normal operation, physical pipe bursts, and amplitude-matched stealthy cyber FDIA regimes relative to the calibrated cyber boundary and (b) the row-normalized three-class confusion matrix for HydroPI-GNN.}
 \label{fig:hcr}
 \end{figure}
@@ -273,12 +285,13 @@ Table~\ref{tab:exp4} and Figure~\ref{fig:ablation} report full-network nodal hea
 
 \begin{table}[H]
 \centering
-\caption{Sensor occlusion resilience and physics-loss component ablation on C-Town showing full-network nodal head RMSE in meters and mean Hazen-Williams energy residual across 0 to 60 percent random sensor dropout.}
+\caption{Sensor occlusion resilience and physics-loss component ablation on C-Town showing full-network nodal head RMSE in meters and dimensionless Hazen-Williams pipe energy residual (mean absolute inverse-hyperbolic-sine head-loss error from Equation~\eqref{eq:head_loss_term}, normalized by $\sigma_H = 3.0$ m) across 0 to 60 percent random sensor dropout. Lower values are better across all columns.}
 \label{tab:exp4}
-\small
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
 \begin{tabular}{lcccccccc}
 \toprule
-\multirow{2}{*}{Model Variant} & \multicolumn{4}{c}{Full-Network Head RMSE (m)} & \multicolumn{4}{c}{Hazen-Williams Pipe Residual} \\
+\multirow{2}{*}{Model Variant} & \multicolumn{4}{c}{Full-Network Head RMSE (m) $\downarrow$} & \multicolumn{4}{c}{Dimensionless HW Residual $\downarrow$} \\
 \cmidrule(lr){2-5} \cmidrule(lr){6-9}
  & 0\% & 20\% & 40\% & 60\% & 0\% & 20\% & 40\% & 60\% \\
 \midrule
@@ -297,7 +310,7 @@ Second, enforcing coupled physics losses dramatically suppresses physically impo
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\textwidth]{../figures/fig4_ablation_localization.pdf}
+\includegraphics[width=\textwidth]{fig4_ablation_localization.pdf}
 \caption{Ablation and localization synthesis showing (a) full-network nodal head reconstruction error across 0 to 60 percent random sensor occlusion on C-Town in Experiment 4 and (b) out-of-year 2019 spatial leak localization pipe distance on L-Town in Experiment 2.}
 \label{fig:ablation}
 \end{figure}
@@ -314,7 +327,7 @@ Four concrete limitations of the present study merit transparent discussion and 
 
 \section{Conclusion}
 
-This study introduced HydroPI-GNN, a physics-informed graph neural network framework that unifies hydraulic state estimation, non-revenue water leak localization, and cyber-physical telemetry defense for urban water distribution systems. By anchoring conductance-weighted residual message passing on exact pipe geometry, differentiable volumetric continuity, and inverse-hyperbolic-sine stabilized Hazen-Williams friction balance, the architecture reconstructs full-network hydraulic states nearly 70 times faster than EPANET while reducing physical energy-law violations by more than fourteenfold relative to unconstrained graph neural networks. Across real open benchmarks, HydroPI-GNN achieved 7-of-7 cyber attack detection on the held-out BATADAL test suite ($S = 0.9235$, $S_{\text{TTD}} = 0.9714$), top 2018 burst-detection F1 (0.8682) and a tenfold improvement in 300-meter out-of-year leak localization accuracy over unconstrained graph diffusion on BattLeDIM L-Town, and a 71.4 percent reduction in false quarantines of real pipe bursts during amplitude-matched cyber spoofing trials via the Multi-Hop Hydraulic Consistency Ratio. All source code, dataset acquisition scripts, and experimental outputs are publicly released to support reproducible research in resilient cyber-physical water infrastructure.
+This study introduced HydroPI-GNN, a physics-informed graph neural network framework that unifies hydraulic state estimation, non-revenue water leak localization, and cyber-physical telemetry defense for urban water distribution systems. By anchoring conductance-weighted residual message passing on exact pipe geometry, differentiable volumetric continuity, and inverse-hyperbolic-sine stabilized Hazen-Williams friction balance, the architecture reconstructs full-network hydraulic states nearly 70 times faster than EPANET while reducing dimensionless physical energy-law violations by more than fourteenfold relative to unconstrained graph neural networks. Across real open benchmarks, HydroPI-GNN remained competitive with unconstrained graph autoencoders on densely observed BATADAL telemetry ($S = 0.9235$, $S_{\text{TTD}} = 0.9714$, 7 of 7 attacks detected), achieved top 2018 burst-detection F1 (0.8682) and a tenfold improvement in 300-meter out-of-year leak localization accuracy over unconstrained graph diffusion on BattLeDIM L-Town, and delivered a 71.4 percent reduction in false quarantines of real pipe bursts during amplitude-matched cyber spoofing trials via MH-HCR. All source code, dataset acquisition scripts, figure generators, and experimental outputs are publicly released at github.com/Evan-Lim/hydropi-gnn-water-cyberphysical to support reproducible research in resilient cyber-physical water infrastructure.
 
 \begin{thebibliography}{99}
 

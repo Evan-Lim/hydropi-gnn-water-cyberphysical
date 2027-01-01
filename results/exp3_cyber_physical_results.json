@@ -1,0 +1,109 @@
+{
+  "HydroPI_GNN": {
+    "anomaly_AUROC": 0.9521,
+    "burst_vs_cyber_AUROC": 0.8646,
+    "macro_F1_3class": 0.8023,
+    "false_quarantine_rate": 0.0833,
+    "cyber_sensor_pinpoint_acc": 0.7917,
+    "compound_cyber_detection_rate": 0.2917,
+    "tau_anom_m": 20.689,
+    "tau_hcr": 1.9,
+    "median_HCR_normal": 1.783,
+    "median_HCR_burst": 1.588,
+    "median_HCR_cyber": 4.423,
+    "confusion_matrix": [
+      [
+        84,
+        1,
+        5
+      ],
+      [
+        0,
+        22,
+        2
+      ],
+      [
+        9,
+        2,
+        13
+      ]
+    ]
+  },
+  "Vanilla_GNN": {
+    "anomaly_AUROC": 0.9456,
+    "burst_vs_cyber_AUROC": 0.8351,
+    "macro_F1_3class": 0.8082,
+    "false_quarantine_rate": 0.0833,
+    "cyber_sensor_pinpoint_acc": 0.8333,
+    "compound_cyber_detection_rate": 0.375,
+    "tau_anom_m": 22.294,
+    "tau_hcr": 1.9,
+    "median_HCR_normal": 1.844,
+    "median_HCR_burst": 1.537,
+    "median_HCR_cyber": 4.053,
+    "confusion_matrix": [
+      [
+        86,
+        2,
+        2
+      ],
+      [
+        2,
+        20,
+        2
+      ],
+      [
+        8,
+        2,
+        14
+      ]
+    ]
+  },
+  "MLP_Baseline": {
+    "anomaly_AUROC": 0.9942,
+    "burst_vs_cyber_AUROC": 0.7205,
+    "macro_F1_3class": 0.7952,
+    "false_quarantine_rate": 0.2917,
+    "cyber_sensor_pinpoint_acc": 1.0,
+    "confusion_matrix": [
+      [
+        88,
+        1,
+        1
+      ],
+      [
+        0,
+        17,
+        7
+      ],
+      [
+        1,
+        6,
+        17
+      ]
+    ]
+  },
+  "PCA_SPE": {
+    "anomaly_AUROC": 1.0,
+    "burst_vs_cyber_AUROC": 0.7934,
+    "macro_F1_3class": 0.8058,
+    "false_quarantine_rate": 0.2917,
+    "confusion_matrix": [
+      [
+        88,
+        2,
+        0
+      ],
+      [
+        0,
+        17,
+        7
+      ],
+      [
+        0,
+        6,
+        18
+      ]
+    ]
+  }
+}

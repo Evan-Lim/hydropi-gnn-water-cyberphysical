@@ -1,0 +1,231 @@
+{
+  "PCA_SPE": {
+    "S_total": 0.8493,
+    "S_TTD": 0.9377,
+    "S_CLF": 0.7609,
+    "F1": 0.6338,
+    "Precision": 0.6919,
+    "Recall": 0.5848,
+    "AUROC": 0.8706,
+    "TPR": 0.5848,
+    "TNR": 0.9369,
+    "attacks_detected": "7/7",
+    "per_attack_ttd": [
+      {
+        "attack_num": 8,
+        "duration_h": 70,
+        "ttd_h": 12,
+        "detected": true
+      },
+      {
+        "attack_num": 9,
+        "duration_h": 65,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 10,
+        "duration_h": 31,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 11,
+        "duration_h": 31,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 12,
+        "duration_h": 100,
+        "ttd_h": 4,
+        "detected": true
+      },
+      {
+        "attack_num": 13,
+        "duration_h": 80,
+        "ttd_h": 2,
+        "detected": true
+      },
+      {
+        "attack_num": 14,
+        "duration_h": 30,
+        "ttd_h": 6,
+        "detected": true
+      }
+    ]
+  },
+  "Dense_AE": {
+    "S_total": 0.8882,
+    "S_TTD": 0.9454,
+    "S_CLF": 0.8309,
+    "F1": 0.7856,
+    "Precision": 0.9479,
+    "Recall": 0.6708,
+    "AUROC": 0.8912,
+    "TPR": 0.6708,
+    "TNR": 0.9911,
+    "attacks_detected": "7/7",
+    "per_attack_ttd": [
+      {
+        "attack_num": 8,
+        "duration_h": 70,
+        "ttd_h": 11,
+        "detected": true
+      },
+      {
+        "attack_num": 9,
+        "duration_h": 65,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 10,
+        "duration_h": 31,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 11,
+        "duration_h": 31,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 12,
+        "duration_h": 100,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 13,
+        "duration_h": 80,
+        "ttd_h": 2,
+        "detected": true
+      },
+      {
+        "attack_num": 14,
+        "duration_h": 30,
+        "ttd_h": 6,
+        "detected": true
+      }
+    ]
+  },
+  "Vanilla_GNN": {
+    "S_total": 0.9275,
+    "S_TTD": 0.9714,
+    "S_CLF": 0.8835,
+    "F1": 0.8522,
+    "Precision": 0.9407,
+    "Recall": 0.7789,
+    "AUROC": 0.9417,
+    "TPR": 0.7789,
+    "TNR": 0.9881,
+    "attacks_detected": "7/7",
+    "per_attack_ttd": [
+      {
+        "attack_num": 8,
+        "duration_h": 70,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 9,
+        "duration_h": 65,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 10,
+        "duration_h": 31,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 11,
+        "duration_h": 31,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 12,
+        "duration_h": 100,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 13,
+        "duration_h": 80,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 14,
+        "duration_h": 30,
+        "ttd_h": 6,
+        "detected": true
+      }
+    ],
+    "inference_ms_per_step": 0.022
+  },
+  "HydroPI_GNN": {
+    "S_total": 0.9235,
+    "S_TTD": 0.9714,
+    "S_CLF": 0.8755,
+    "F1": 0.8405,
+    "Precision": 0.9339,
+    "Recall": 0.7641,
+    "AUROC": 0.9284,
+    "TPR": 0.7641,
+    "TNR": 0.9869,
+    "attacks_detected": "7/7",
+    "per_attack_ttd": [
+      {
+        "attack_num": 8,
+        "duration_h": 70,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 9,
+        "duration_h": 65,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 10,
+        "duration_h": 31,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 11,
+        "duration_h": 31,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 12,
+        "duration_h": 100,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 13,
+        "duration_h": 80,
+        "ttd_h": 0,
+        "detected": true
+      },
+      {
+        "attack_num": 14,
+        "duration_h": 30,
+        "ttd_h": 6,
+        "detected": true
+      }
+    ],
+    "alpha_phys": 0.6,
+    "threshold": 1.66,
+    "ma_window": 5,
+    "inference_ms_per_step": 0.0213
+  }
+}

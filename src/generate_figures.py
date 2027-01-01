@@ -180,8 +180,7 @@ def plot_fig3_hcr() -> None:
     hcr = npz["hcr_pi"]
     maxr = npz["maxr_pi"]
 
-    tau_anom = res["HydroPI_GNN"]["tau_anom_m"]
-    tau_hcr = res["HydroPI_GNN"]["tau_hcr"]
+    tau_hcr = res["HydroPI_GNN"].get("frozen_tau_hcr", res["HydroPI_GNN"].get("tau_hcr", 1.9))
     cm = np.array(res["HydroPI_GNN"]["confusion_matrix"], dtype=np.float64)
 
     fig, axes = plt.subplots(1, 2, figsize=(10.8, 4.2), gridspec_kw={"width_ratios": [1.3, 1.0]})
@@ -283,7 +282,8 @@ def plot_fig4_ablation_and_localization() -> None:
     ax.set_xlabel("Random sensor occlusion rate")
     ax.set_ylabel("Full-network nodal head RMSE (m)")
     ax.set_title("(a) Hydraulic Reconstruction Under Sensor Occlusion", fontweight="bold")
-    ax.set_ylim(3.42, 4.26)
+    all_ys = [res4[k][rk]["full_network_RMSE_m"] for k, _, _, _, _ in curves for rk in rate_keys]
+    ax.set_ylim(min(all_ys) - 0.12, max(all_ys) + 0.14)
     ax.legend(loc="center left", bbox_to_anchor=(0.01, 0.62), frameon=True, framealpha=0.94, fontsize=7.8)
     ax.grid(linestyle=":", alpha=0.4)
 

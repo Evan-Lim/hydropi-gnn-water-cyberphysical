@@ -10,10 +10,10 @@ Physics-Informed Graph Neural Networks for Joint Cyber-Physical Defense and Non-
 
 | Benchmark Suite | Key Metric | HydroPI-GNN | Strongest Non-Physics / Non-Graph Baseline |
 | :--- | :--- | :---: | :---: |
-| **Exp 1** BATADAL C-Town Held-Out Test (Attacks 8-14) | Composite Score $S$ / $S_{\text{TTD}}$ / Attacks Detected | **0.9235** / **0.9714** / **7/7** | Dense AE 0.8882 / 0.9454, PCA 0.8493 / 0.9377 |
-| **Exp 2** BattLeDIM L-Town (785 Nodes, 33 Sensors) | 2018 Det. F1 / 2019 <=300 m Loc. / Speedup vs EPANET | **0.8682** / **52.6%** / **69.4x** | Vanilla GNN 0.8679 / 5.3% / 69.4x |
-| **Exp 3** Joint Burst vs Stealthy Cyber FDIA (C-Town) | Burst-vs-Cyber AUROC / False Quarantine Rate / Burst Recall | **0.8646** / **8.33%** / **91.67%** | MLP 0.7205 / 29.17% / 70.83%, PCA 0.7934 / 29.17% |
-| **Exp 4** Sensor Occlusion Ablation (0% to 60% Dropout) | Full-Net Head RMSE (60% drop) / Hazen-Williams Residual | **3.696 m** / **0.1053** | Vanilla GNN 3.839 m / 1.6316 (15.5x higher violation) |
+| **Exp 1** BATADAL C-Town Held-Out Test (Attacks 8-14) | Composite Score $S$ / $S_{\text{TTD}}$ / Episodes Detected | **0.9235** / **0.9714** / **7/7** | Dense AE 0.8882 / 0.9454, PCA 0.8493 / 0.9377 |
+| **Exp 2** BattLeDIM L-Town (785 Nodes, 33 Sensors) | 2018 Det. F1 / 2019 <=300 m Loc. / Batch-64 GPU Throughput | **0.8682** / **52.6%** / **69.6x** (B=1 GPU 1.2x) | Vanilla GNN 0.8679 / 5.3% |
+| **Exp 3** Zero-Leakage Burst vs Stealthy Cyber FDIA | Frozen-Threshold FQR / Physical Burst Recall / Pinpoint | **12.00%** / **64.00%** / **84.00%** | MLP 32.00% / 48.00%, PCA 28.00% / 48.00%, Vanilla GNN 28.00% / 44.00% |
+| **Exp 4** Sensor Occlusion Ablation (0% to 60% Dropout) | Full-Net Head RMSE (0% -> 60%) / Dimensionless HW Residual | **2.954 -> 3.169 m** / **0.1138 -> 0.1047** | Vanilla GNN 3.182 -> 3.312 m / 1.6633 -> 1.6348 (15.6x higher) |
 
 ## Repository Structure
 

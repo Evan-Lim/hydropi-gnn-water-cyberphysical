@@ -103,8 +103,9 @@ def build_hydraulic_graph(inp_path: Path | str) -> Tuple[wntr.network.WaterNetwo
         rough_list.append(C)
         is_pipe_list.append(is_pipe)
 
-        # Effective hydraulic resistance weight for shortest-path distance
-        hyd_w = float(np.log1p(max(r_ij, 1e-6))) + 0.05
+        # Dimensionless log-compressed resistance distance using unit SI reference resistance r0 = 1.0 s^1.852 / m^4.556
+        r0_si = 1.0
+        hyd_w = float(np.log1p(max(r_ij / r0_si, 1e-6))) + 0.05
         if G_len.has_edge(u, v):
             G_len[u][v]["weight"] = min(G_len[u][v]["weight"], L)
             G_hyd[u][v]["weight"] = min(G_hyd[u][v]["weight"], hyd_w)
@@ -121,8 +122,9 @@ def build_hydraulic_graph(inp_path: Path | str) -> Tuple[wntr.network.WaterNetwo
     edge_rough = np.array(rough_list, dtype=np.float32)
     edge_is_pipe = np.array(is_pipe_list, dtype=bool)
 
-    # Conductance weights inversely proportional to log-compressed resistance
-    raw_cond = 1.0 / (np.log1p(edge_r) + 0.1)
+    # Dimensionless resistance-derived graph weights (log-compressed conductance proxy, r0 = 1.0 SI unit)
+    r0_si = 1.0
+    raw_cond = 1.0 / (np.log1p(edge_r / r0_si) + 0.1)
     edge_cond = (raw_cond / np.mean(raw_cond)).astype(np.float32)
 
     # Directed incidence matrix B: B[u, e] = +1 (outflow from u), B[v, e] = -1 (inflow to v)

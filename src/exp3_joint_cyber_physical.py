@@ -1,15 +1,12 @@
 """
 Experiments 3 and 4:
-  - Experiment 3: Joint Physical Pipe Burst vs. Stealthy Cyber FDIA Discrimination
-    via Leave-One-Sensor-Out Multi-Hop Hydraulic Consistency Ratio (MH-HCR) on C-Town.
+  - Experiment 3: Zero-Leakage Joint Physical Pipe Burst vs. Stealthy Cyber FDIA
+    Discrimination via Leave-One-Sensor-Out Multi-Hop Hydraulic Consistency Ratio (MH-HCR)
+    on C-Town. Uses strictly disjoint validation junctions/trajectories to freeze tau_HCR
+    and evaluates frozen thresholds on unseen held-out test junctions/trajectories.
   - Experiment 4: Sensor Occlusion Resilience (0%, 20%, 40%, 60% sensor dropout) and
     Physics-Loss Component Ablation (Full HydroPI-GNN vs. Mass-Only vs. Head-Only vs.
     Vanilla GNN vs. MLP).
-
-Key architectural feature: Residual hydraulic formulation H_hat = H_nom(hour) + delta_H_hat,
-where H_nom is the nominal EPANET baseline head across C-Town's multi-pressure pump zones.
-This allows compact conductance-weighted message passing to focus full capacity on dynamic
-demand perturbations, orifice leaks, and cyber telemetry anomalies.
 """
 
 from __future__ import annotations
@@ -43,11 +40,7 @@ RESULTS_DIR = ROOT / "results"
 
 
 class ResidualHydroPIGNN(nn.Module):
-    """
-    Residual Physics-Informed Graph Neural Network (HydroPI-GNN).
-    Predicts dynamic nodal head deviations delta_H around nominal EPANET diurnal heads,
-    coupled with pipe volumetric flows Q_hat and sparse non-negative leak outflows l_hat.
-    """
+    """Residual Physics-Informed Graph Neural Network (HydroPI-GNN)."""
 
     def __init__(self, in_node_dim: int = 7, hidden_dim: int = 64, num_layers: int = 5, dropout: float = 0.05) -> None:
         super().__init__()
@@ -59,7 +52,6 @@ class ResidualHydroPIGNN(nn.Module):
         self.blocks = nn.ModuleList(
             [ConductanceGraphBlock(hidden_dim, dropout=dropout) for _ in range(num_layers)]
         )
-        # Global hydraulic zone context pooling (captures pump/tank shifts across multi-hop DMAs)
         self.zone_gate = nn.Sequential(
             nn.Linear(hidden_dim * 2, hidden_dim),
             nn.LayerNorm(hidden_dim),
@@ -92,13 +84,11 @@ class ResidualHydroPIGNN(nn.Module):
         dh_scale: float = 3.0,
         q_scale: float = 0.05,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        # node_feats: (B, N, F), h_nom_m: (B, N)
         h = self.input_proj(node_feats)
         for blk in self.blocks:
             h = blk(h, adj_norm)
 
-        # Combine local conductance-propagated representation with masked-sensor global summary
-        obs_mask = node_feats[:, :, 1:2]  # (B, N, 1)
+        obs_mask = node_feats[:, :, 1:2]
         g_ctx = torch.sum(h * obs_mask, dim=1, keepdim=True) / torch.clamp(obs_mask.sum(dim=1, keepdim=True), min=1.0)
         h = self.zone_gate(torch.cat([h, g_ctx.expand_as(h)], dim=-1))
 
@@ -136,12 +126,15 @@ def select_representative_sensors(graph: HydraulicGraphData, num_sensors: int = 
     return np.array(sorted(selected), dtype=np.int64)
 
 
-def simulate_ctown_episodes(
+def simulate_ctown_splits(
     graph: HydraulicGraphData,
     sensor_idx: np.ndarray,
     seed: int = 42,
 ) -> Dict[str, np.ndarray]:
-    """Generate exact EPANET 2.2 ground-truth hydraulic states on C-Town for normal, burst, FDIA, and compound regimes."""
+    """
+    Generate strictly disjoint Training (normal only), Validation (for freezing tau_HCR),
+    and Held-Out Test splits on C-Town using EPANET 2.2 pressure-driven simulations.
+    """
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
     node_names = graph.node_names
@@ -172,8 +165,7 @@ def simulate_ctown_episodes(
         Q = res.link["flowrate"][edge_names].values.astype(np.float32)
         return H[6:], D[6:], Q[6:]
 
-    print("[Exp 3/4 EPANET] Simulating nominal diurnal reference and normal training trajectories on C-Town...")
-    # Nominal reference (demand_scale = 1.0, zero jitter)
+    print("[Exp 3/4 EPANET] Simulating nominal reference and normal training trajectories on C-Town...")
     H_ref_raw, _, _ = run_epanet(demand_scale=1.0, hours=120, jitter_seed=0)
     hr_ref = (np.arange(len(H_ref_raw)) + 6) % 24
     H_nom_24 = np.array([H_ref_raw[hr_ref == h].mean(axis=0) for h in range(24)], dtype=np.float32)
@@ -191,81 +183,95 @@ def simulate_ctown_episodes(
     Q_train = np.concatenate(Q_tr_list, axis=0)
     hr_train = np.concatenate(hr_tr_list, axis=0)
 
-    # Hold-out normal test trajectory
-    H_norm_te, D_norm_te, Q_norm_te = run_epanet(demand_scale=1.02, hours=144, jitter_seed=999)
-    hr_norm_te = (np.arange(len(H_norm_te)) + 6) % 24
-    idx_n = np.linspace(0, len(H_norm_te) - 1, 90).astype(int)
-    H_c0_true = H_norm_te[idx_n]
-    H_c0_obs = H_c0_true + rng.normal(0.0, 0.05, size=H_c0_true.shape).astype(np.float32)
-    hr_c0 = hr_norm_te[idx_n]
-
-    # Candidate leak junctions near metered sensors across multiple DMAs
-    cand_nodes = []
+    # Collect broad pool of candidate leak junctions near metered sensors across DMAs, then partition disjointly
+    pool_nodes = []
     for s_id in sensor_idx:
         dists = graph.shortest_dist_m[s_id]
-        nbrs = [i for i in range(N) if (not graph.node_is_source[i]) and (10.0 < dists[i] < 600.0)]
-        if nbrs:
-            cand_nodes.append(node_names[int(rng.choice(nbrs))])
-    cand_nodes = list(dict.fromkeys(cand_nodes))[:24]
+        nbrs = [i for i in range(N) if (not graph.node_is_source[i]) and (10.0 < dists[i] < 650.0)]
+        rng.shuffle(nbrs)
+        for cand in nbrs[:2]:
+            pool_nodes.append(node_names[cand])
+    pool_nodes = list(dict.fromkeys(pool_nodes))
+    rng.shuffle(pool_nodes)
 
-    print(f"[Exp 3/4 EPANET] Simulating physical pipe bursts across {len(cand_nodes)} C-Town junctions...")
-    H_c1_true_l, H_c1_obs_l, hr_c1_l, burst_drops = [], [], [], []
-    for k, ln in enumerate(cand_nodes):
-        scale = float(rng.uniform(0.95, 1.05))
-        jseed = 500 + k
-        H_base, _, _ = run_epanet(demand_scale=scale, hours=36, jitter_seed=jseed)
-        # Orifice diameters 45-95 mm inducing realistic main-break pressure drops
-        diam = float(rng.uniform(0.050, 0.095))
-        area = float(np.pi * (diam / 2.0) ** 2)
-        H_lk, _, _ = run_epanet(demand_scale=scale, leak_node=ln, leak_area=area, hours=36, jitter_seed=jseed)
+    val_junctions = pool_nodes[:22]
+    test_junctions = pool_nodes[22:52]
+    assert set(val_junctions).isdisjoint(set(test_junctions))
 
-        drops = H_base[:, sensor_idx] - H_lk[:, sensor_idx]
-        max_drop = np.max(drops, axis=1)
-        # Require observable drop on at least 2 sensors OR >= 0.7 m peak drop
-        valid = np.where((max_drop >= 0.7) & (max_drop <= 14.0))[0]
-        if len(valid) == 0:
-            continue
-        chosen = valid[:6]
-        H_c1_true_l.append(H_lk[chosen])
-        H_c1_obs_l.append(H_lk[chosen] + rng.normal(0.0, 0.05, size=H_lk[chosen].shape).astype(np.float32))
-        hr_c1_l.append((chosen + 6) % 24)
-        burst_drops.extend(max_drop[chosen].tolist())
+    def build_fault_split(split_name: str, norm_scale: float, norm_seed: int, n_norm: int, junc_list: List[str], seed_offset: int):
+        H_n_raw, _, _ = run_epanet(demand_scale=norm_scale, hours=144, jitter_seed=norm_seed)
+        hr_n_raw = (np.arange(len(H_n_raw)) + 6) % 24
+        idx_n = np.linspace(0, len(H_n_raw) - 1, n_norm).astype(int)
+        H_c0_true = H_n_raw[idx_n]
+        H_c0_obs = H_c0_true + rng.normal(0.0, 0.05, size=H_c0_true.shape).astype(np.float32)
+        hr_c0 = hr_n_raw[idx_n]
 
-    H_c1_true = np.concatenate(H_c1_true_l, axis=0)
-    H_c1_obs = np.concatenate(H_c1_obs_l, axis=0)
-    hr_c1 = np.concatenate(hr_c1_l, axis=0)
-    n_burst = len(H_c1_obs)
-    print(f"[Exp 3/4 EPANET] Collected {n_burst} physical burst snapshots (median drop = {np.median(burst_drops):.2f} m)")
+        H_c1_true_l, H_c1_obs_l, hr_c1_l, drops_obs = [], [], [], []
+        for k, ln in enumerate(junc_list):
+            scale = float(rng.uniform(0.95, 1.05))
+            jseed = seed_offset + k
+            H_base, _, _ = run_epanet(demand_scale=scale, hours=36, jitter_seed=jseed)
+            diam = float(rng.uniform(0.050, 0.095))
+            area = float(np.pi * (diam / 2.0) ** 2)
+            H_lk, _, _ = run_epanet(demand_scale=scale, leak_node=ln, leak_area=area, hours=36, jitter_seed=jseed)
 
-    # Class 2: Stealthy Cyber FDIA matched to exact burst drop amplitude distribution!
-    idx_c2 = np.linspace(0, len(H_norm_te) - 1, n_burst).astype(int)
-    H_c2_true = H_norm_te[idx_c2].copy()
-    H_c2_obs = H_c2_true + rng.normal(0.0, 0.05, size=H_c2_true.shape).astype(np.float32)
-    hr_c2 = hr_norm_te[idx_c2].copy()
-    c2_targets = np.zeros(n_burst, dtype=np.int64)
-    for i in range(n_burst):
-        mag = float(rng.choice(burst_drops))
-        s_pos = int(rng.integers(0, len(sensor_idx)))
-        c2_targets[i] = s_pos
-        sign = -1.0 if rng.random() < 0.85 else 1.0
-        H_c2_obs[i, sensor_idx[s_pos]] += sign * mag
+            drops = H_base[:, sensor_idx] - H_lk[:, sensor_idx]
+            max_drop = np.max(drops, axis=1)
+            valid = np.where((max_drop >= 0.7) & (max_drop <= 14.0))[0]
+            if len(valid) == 0:
+                continue
+            chosen = valid[:6]
+            H_c1_true_l.append(H_lk[chosen])
+            H_c1_obs_l.append(H_lk[chosen] + rng.normal(0.0, 0.05, size=H_lk[chosen].shape).astype(np.float32))
+            hr_c1_l.append((chosen + 6) % 24)
+            drops_obs.extend(max_drop[chosen].tolist())
 
-    # Class 3: Concurrent Compound Event (physical burst + simultaneous cyber spoofing on another sensor)
-    n_comp = min(50, n_burst)
-    H_c3_obs = H_c1_obs[:n_comp].copy()
-    hr_c3 = hr_c1[:n_comp].copy()
-    for i in range(n_comp):
-        s_pos = int(rng.integers(0, len(sensor_idx)))
-        mag = float(rng.choice(burst_drops))
-        H_c3_obs[i, sensor_idx[s_pos]] -= mag
+        H_c1_true = np.concatenate(H_c1_true_l, axis=0)
+        H_c1_obs = np.concatenate(H_c1_obs_l, axis=0)
+        hr_c1 = np.concatenate(hr_c1_l, axis=0)
+        n_b = len(H_c1_obs)
+
+        # Stealthy Cyber FDIA sampled from exact empirical burst drop distribution
+        idx_c2 = np.linspace(0, len(H_n_raw) - 1, n_b).astype(int)
+        H_c2_true = H_n_raw[idx_c2].copy()
+        H_c2_obs = H_c2_true + rng.normal(0.0, 0.05, size=H_c2_true.shape).astype(np.float32)
+        hr_c2 = hr_n_raw[idx_c2].copy()
+        c2_targets = np.zeros(n_b, dtype=np.int64)
+        for i in range(n_b):
+            mag = float(rng.choice(drops_obs))
+            s_pos = int(rng.integers(0, len(sensor_idx)))
+            c2_targets[i] = s_pos
+            sign = -1.0 if rng.random() < 0.85 else 1.0
+            H_c2_obs[i, sensor_idx[s_pos]] += sign * mag
+
+        # Compound events (active burst + simultaneous cyber spoofing on another sensor)
+        H_c3_obs = H_c1_obs.copy()
+        hr_c3 = hr_c1.copy()
+        for i in range(n_b):
+            s_pos = int(rng.integers(0, len(sensor_idx)))
+            mag = float(rng.choice(drops_obs))
+            H_c3_obs[i, sensor_idx[s_pos]] -= mag
+
+        print(
+            f"[Exp 3/4 EPANET] {split_name:10s} split -> Normal={n_norm}, Burst={n_b}, FDIA={n_b}, "
+            f"Compound={n_b} (median burst drop = {np.median(drops_obs):.2f} m)"
+        )
+        return {
+            "H_c0_true": H_c0_true, "H_c0_obs": H_c0_obs, "hr_c0": hr_c0,
+            "H_c1_true": H_c1_true, "H_c1_obs": H_c1_obs, "hr_c1": hr_c1,
+            "H_c2_true": H_c2_true, "H_c2_obs": H_c2_obs, "hr_c2": hr_c2, "c2_targets": c2_targets,
+            "H_c3_obs": H_c3_obs, "hr_c3": hr_c3,
+            "median_drop_m": round(float(np.median(drops_obs)), 2),
+        }
+
+    val_split = build_fault_split("Validation", norm_scale=0.98, norm_seed=777, n_norm=60, junc_list=val_junctions, seed_offset=500)
+    test_split = build_fault_split("HeldOutTest", norm_scale=1.02, norm_seed=999, n_norm=90, junc_list=test_junctions, seed_offset=800)
 
     return {
         "H_nom_24": H_nom_24,
         "H_train": H_train, "D_train": D_train, "Q_train": Q_train, "hr_train": hr_train,
-        "H_c0_true": H_c0_true, "H_c0_obs": H_c0_obs, "hr_c0": hr_c0,
-        "H_c1_true": H_c1_true, "H_c1_obs": H_c1_obs, "hr_c1": hr_c1,
-        "H_c2_true": H_c2_true, "H_c2_obs": H_c2_obs, "hr_c2": hr_c2, "c2_targets": c2_targets,
-        "H_c3_obs": H_c3_obs, "hr_c3": hr_c3,
+        "val": val_split,
+        "test": test_split,
     }
 
 
@@ -279,12 +285,8 @@ def make_residual_node_features(
     dh_scale: float = 3.0,
     active_mask_override: np.ndarray | None = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Build 7-channel residual-head node features:
-      [observed_delta_H_norm, sensor_mask, h_nom_norm, elevation_norm, is_source, sin_hr, cos_hr]
-    """
     T, N = H_obs.shape
-    H_nom = H_nom_24[hours % 24]  # (T, N)
+    H_nom = H_nom_24[hours % 24]
     feats = np.zeros((T, N, 7), dtype=np.float32)
     mask = np.zeros((T, N), dtype=np.float32)
 
@@ -316,9 +318,18 @@ def compute_residual_mh_hcr(
     nbr_weights: np.ndarray,
     graph_tensors: Dict[str, torch.Tensor],
     edge_log_r: torch.Tensor,
+    s_scale: np.ndarray | None = None,
     eps: float = 0.08,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Leave-one-sensor-out Multi-Hop Hydraulic Consistency Ratio (MH-HCR)."""
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Quarantined Multi-Hop Hydraulic Consistency Ratio (MH-HCR).
+
+    Step 1: Compute leave-one-sensor-out residuals r^{(-s)}(s, t) across all metered sensors
+            to identify the peak suspected sensor s* for each snapshot.
+    Step 2: Quarantine s* (mask s* from the input graph) when evaluating each hydraulically
+            closest peer j in S_k(s*) via r^{(-s*, -j)}(j, t). This prevents a spoofed value
+            at s* from propagating through GNN message passing and contaminating peer residuals.
+    """
     model.eval()
     B = X_feats.size(0)
     S = len(sensor_idx)
@@ -327,6 +338,7 @@ def compute_residual_mh_hcr(
     edge_dst = graph_tensors["edge_dst"]
     h_obs_np = H_obs.cpu().numpy()
 
+    # Step 1: Leave-one-sensor-out masked residual for every sensor s
     r_masked = np.zeros((B, S), dtype=np.float32)
     for s_i, node_id in enumerate(sensor_idx):
         xm = X_feats.clone()
@@ -335,11 +347,41 @@ def compute_residual_mh_hcr(
         hp, _, _ = model(xm, H_nom, adj_norm, edge_src, edge_dst, edge_log_r)
         r_masked[:, s_i] = np.abs(h_obs_np[:, node_id] - hp[:, node_id].cpu().numpy())
 
-    hcr = np.zeros((B, S), dtype=np.float32)
-    for s_i in range(S):
-        nbr_r = np.sum(r_masked[:, nbr_idx[s_i]] * nbr_weights[s_i][None, :], axis=1)
-        hcr[:, s_i] = r_masked[:, s_i] / (eps + nbr_r)
-    return hcr, r_masked
+    # Identify peak suspected sensor s* per snapshot (using calibrated normal scale when provided)
+    if s_scale is not None:
+        peak_s = np.argmax(r_masked / s_scale[None, :], axis=1)
+    else:
+        peak_s = np.argmax(r_masked, axis=1)
+
+    # Step 2: Quarantined peer residual r^{(-s*, -j)}(j, t) with suspected s* excluded from input graph
+    k = nbr_idx.shape[1]
+    peer_res_q = np.zeros((B, k), dtype=np.float32)
+    for m in range(k):
+        xm_q = X_feats.clone()
+        peer_nodes = np.zeros(B, dtype=np.int64)
+        for b in range(B):
+            s_star = int(peak_s[b])
+            j_s = int(nbr_idx[s_star, m])
+            node_s_star = int(sensor_idx[s_star])
+            node_j = int(sensor_idx[j_s])
+            peer_nodes[b] = node_j
+            # Quarantine both suspected sensor s* and evaluated peer j
+            xm_q[b, node_s_star, 0] = 0.0
+            xm_q[b, node_s_star, 1] = 0.0
+            xm_q[b, node_j, 0] = 0.0
+            xm_q[b, node_j, 1] = 0.0
+        hp_q, _, _ = model(xm_q, H_nom, adj_norm, edge_src, edge_dst, edge_log_r)
+        hp_q_np = hp_q.cpu().numpy()
+        peer_res_q[:, m] = np.abs(h_obs_np[np.arange(B), peer_nodes] - hp_q_np[np.arange(B), peer_nodes])
+
+    # Compute Quarantined MH-HCR at peak suspected sensor s*
+    peak_hcr = np.zeros(B, dtype=np.float32)
+    for b in range(B):
+        s_star = int(peak_s[b])
+        nbr_weighted = float(np.sum(peer_res_q[b] * nbr_weights[s_star]))
+        peak_hcr[b] = r_masked[b, s_star] / (eps + nbr_weighted)
+
+    return peak_hcr, r_masked, peak_s
 
 
 def run_experiments_3_and_4(seed: int = 42) -> Dict[str, object]:
@@ -350,8 +392,9 @@ def run_experiments_3_and_4(seed: int = 42) -> Dict[str, object]:
 
     _, graph = build_hydraulic_graph(CTOWN_INP)
     graph_tensors = to_torch_graph_tensors(graph, device)
+    r0_si = 1.0
     edge_log_r = torch.tensor(
-        np.log1p(graph.edge_resistance) / (np.std(np.log1p(graph.edge_resistance)) + 1e-5),
+        np.log1p(graph.edge_resistance / r0_si) / (np.std(np.log1p(graph.edge_resistance / r0_si)) + 1e-5),
         dtype=torch.float32,
         device=device,
     )
@@ -359,9 +402,10 @@ def run_experiments_3_and_4(seed: int = 42) -> Dict[str, object]:
     sensor_idx = select_representative_sensors(graph, num_sensors=32)
     nbr_idx, nbr_weights = get_hydraulic_sensor_neighbors(graph.hydraulic_dist, sensor_idx.tolist(), k_neighbors=4)
 
-    sim = simulate_ctown_episodes(graph, sensor_idx, seed=seed)
+    sim = simulate_ctown_splits(graph, sensor_idx, seed=seed)
     H_nom_24 = sim["H_nom_24"]
     H_tr, D_tr, Q_tr, hr_tr = sim["H_train"], sim["D_train"], sim["Q_train"], sim["hr_train"]
+    val_s, test_s = sim["val"], sim["test"]
 
     rng = np.random.default_rng(seed)
     H_tr_noisy = H_tr + rng.normal(0.0, 0.05, size=H_tr.shape).astype(np.float32)
@@ -395,14 +439,8 @@ def run_experiments_3_and_4(seed: int = 42) -> Dict[str, object]:
             for i in range(0, len(X_t), bs):
                 idx = perm[i : i + bs]
                 xb = X_t[idx].clone()
-                hnb = Hn_t[idx]
-                hb = H_t[idx]
-                mb = M_t[idx]
-                db = D_t[idx]
-                qb = Q_t[idx]
-                fmb = FM_t[idx]
+                hnb, hb, mb, db, qb, fmb = Hn_t[idx], H_t[idx], M_t[idx], D_t[idx], Q_t[idx], FM_t[idx]
 
-                # Random sensor masking (15%-50%) to train strong spatial hydraulic interpolation
                 drop_p = float(0.15 + 0.35 * torch.rand(1).item())
                 drop = (torch.rand_like(mb) < drop_p) & (mb > 0.5)
                 xb[:, :, 0] = torch.where(drop, torch.zeros_like(xb[:, :, 0]), xb[:, :, 0])
@@ -433,7 +471,6 @@ def run_experiments_3_and_4(seed: int = 42) -> Dict[str, object]:
     pignn_head = train_variant("PIGNN_HeadOnly", lambda_mass=0.0, lambda_head=1.2, lambda_sparse=0.05)
     gnn_vanilla = train_variant("Vanilla_GNN", lambda_mass=0.0, lambda_head=0.0, lambda_sparse=0.0)
 
-    # Non-graph MLP residual baseline
     torch.manual_seed(seed)
     mlp = MLPStateEstimator(in_dim=len(sensor_idx) * 2 + 2, num_nodes=len(graph.node_names), hidden_dim=128).to(device)
     opt_m = torch.optim.AdamW(mlp.parameters(), lr=2.5e-3, weight_decay=1e-4)
@@ -445,204 +482,235 @@ def run_experiments_3_and_4(seed: int = 42) -> Dict[str, object]:
         keep = (torch.rand_like(dH_tr_s) >= 0.30).float()
         xin = torch.cat([dH_tr_s * keep, keep, hr_tr_sc], dim=1)
         opt_m.zero_grad()
-        pred_dh = mlp(xin, 0.0, 3.0)
-        loss = F.mse_loss(pred_dh[:, sensor_idx], dH_tr_true_s)
+        loss = F.mse_loss(mlp(xin, 0.0, 3.0)[:, sensor_idx], dH_tr_true_s)
         loss.backward()
         opt_m.step()
     mlp.eval()
 
     # ==================================================================
-    # EXPERIMENT 3: Joint Physical Burst vs. Stealthy Cyber FDIA Discrimination
+    # EXPERIMENT 3: Strictly Zero-Leakage Validation -> Frozen Held-Out Test
     # ==================================================================
-    print("[Exp 3] Evaluating Joint Cyber-Physical Discrimination...")
-    H_all_obs = np.concatenate([sim["H_c0_obs"], sim["H_c1_obs"], sim["H_c2_obs"]], axis=0)
-    hr_all = np.concatenate([sim["hr_c0"], sim["hr_c1"], sim["hr_c2"]], axis=0)
-    y_3 = np.concatenate([
-        np.zeros(len(sim["H_c0_obs"]), dtype=np.int64),
-        np.ones(len(sim["H_c1_obs"]), dtype=np.int64),
-        np.full(len(sim["H_c2_obs"]), 2, dtype=np.int64),
-    ])
+    print("[Exp 3] Tuning tau_HCR strictly on Validation Split and evaluating frozen thresholds on Held-Out Test...")
 
-    X_all, Hnom_all, _ = make_residual_node_features(
-        H_all_obs, H_nom_24, sensor_idx, graph.node_elevation, graph.node_is_source, hr_all
-    )
-    X_all_t = torch.tensor(X_all, device=device)
-    Hnom_all_t = torch.tensor(Hnom_all, device=device)
-    H_all_t = torch.tensor(H_all_obs, device=device)
+    def pack_split(sp: Dict[str, np.ndarray]):
+        H_obs = np.concatenate([sp["H_c0_obs"], sp["H_c1_obs"], sp["H_c2_obs"]], axis=0)
+        hr = np.concatenate([sp["hr_c0"], sp["hr_c1"], sp["hr_c2"]], axis=0)
+        y3 = np.concatenate([
+            np.zeros(len(sp["H_c0_obs"]), dtype=np.int64),
+            np.ones(len(sp["H_c1_obs"]), dtype=np.int64),
+            np.full(len(sp["H_c2_obs"]), 2, dtype=np.int64),
+        ])
+        Xf, Hnom, _ = make_residual_node_features(H_obs, H_nom_24, sensor_idx, graph.node_elevation, graph.node_is_source, hr)
+        return H_obs, hr, y3, Xf, Hnom
+
+    H_val_obs, hr_val, y3_val, X_val, Hnom_val = pack_split(val_s)
+    H_te_obs, hr_te, y3_te, X_te, Hnom_te = pack_split(test_s)
 
     X_cal_t = torch.tensor(X_tr[:120], device=device)
     Hnom_cal_t = torch.tensor(H_nom_tr[:120], device=device)
     H_cal_t = torch.tensor(H_tr_noisy[:120], device=device)
 
-    def eval_cp(model: ResidualHydroPIGNN) -> Tuple[Dict[str, object], np.ndarray, np.ndarray]:
-        _, cal_rm = compute_residual_mh_hcr(
+    def freeze_tau_on_val(val_max_rn: np.ndarray, val_hcr: np.ndarray, tau_anom: float, y_val: np.ndarray, grid: np.ndarray) -> float:
+        best_f1, best_tau = -1.0, float(grid[0])
+        for cand in grid:
+            pr = np.zeros_like(y_val)
+            ia = val_max_rn >= tau_anom
+            pr[ia & (val_hcr < cand)] = 1
+            pr[ia & (val_hcr >= cand)] = 2
+            f1m = float(f1_score(y_val, pr, average="macro"))
+            if f1m > best_f1:
+                best_f1, best_tau = f1m, float(cand)
+        return best_tau
+
+    def eval_gnn_zero_leakage(model: ResidualHydroPIGNN):
+        _, cal_rm, _ = compute_residual_mh_hcr(
             model, X_cal_t, Hnom_cal_t, H_cal_t, sensor_idx, nbr_idx, nbr_weights, graph_tensors, edge_log_r
         )
-        hcr, rm = compute_residual_mh_hcr(
-            model, X_all_t, Hnom_all_t, H_all_t, sensor_idx, nbr_idx, nbr_weights, graph_tensors, edge_log_r
-        )
-        # Normalize each sensor's masked residual by its normal calibration 95th percentile
         s_scale = np.percentile(cal_rm, 95, axis=0) + 0.08
-        rm_norm = rm / s_scale[None, :]
-        cal_norm = cal_rm / s_scale[None, :]
-        tau_anom = float(np.percentile(np.max(cal_norm, axis=1), 98)) * 1.15
+        tau_anom = float(np.percentile(np.max(cal_rm / s_scale[None, :], axis=1), 98)) * 1.15
 
-        max_rn = np.max(rm_norm, axis=1)
-        max_r_m = np.max(rm, axis=1)
-        peak_s = np.argmax(rm_norm, axis=1)
-        peak_hcr = hcr[np.arange(len(rm)), peak_s]
-
-        anom_auroc = float(roc_auc_score((y_3 > 0).astype(int), max_rn))
-        fault_idx = np.where(y_3 > 0)[0]
-        y_cyber = (y_3[fault_idx] == 2).astype(int)
-        cyber_auroc = float(roc_auc_score(y_cyber, peak_hcr[fault_idx]))
-
-        best_f1, best_tau = -1.0, 2.5
-        for cand_tau in np.linspace(1.2, 8.0, 69):
-            pr = np.zeros_like(y_3)
-            ia = max_rn >= tau_anom
-            pr[ia & (peak_hcr < cand_tau)] = 1
-            pr[ia & (peak_hcr >= cand_tau)] = 2
-            f1m = float(f1_score(y_3, pr, average="macro"))
-            if f1m > best_f1:
-                best_f1, best_tau = f1m, float(cand_tau)
-
-        pred = np.zeros_like(y_3)
-        ia = max_rn >= tau_anom
-        pred[ia & (peak_hcr < best_tau)] = 1
-        pred[ia & (peak_hcr >= best_tau)] = 2
-        cm = confusion_matrix(y_3, pred, labels=[0, 1, 2])
-        fqr = float(cm[1, 2] / max(np.sum(cm[1]), 1))
-        c2_start = len(sim["H_c0_obs"]) + len(sim["H_c1_obs"])
-        pinpoint = float(np.mean(peak_s[c2_start:] == sim["c2_targets"]))
-
-        # Compound event evaluation (simultaneous burst + cyber spoofing)
-        X_c3, Hnom_c3, _ = make_residual_node_features(
-            sim["H_c3_obs"], H_nom_24, sensor_idx, graph.node_elevation, graph.node_is_source, sim["hr_c3"]
+        # Validation pass -> freeze tau_hcr strictly on validation set!
+        pk_hcr_v, rm_v, _ = compute_residual_mh_hcr(
+            model, torch.tensor(X_val, device=device), torch.tensor(Hnom_val, device=device),
+            torch.tensor(H_val_obs, device=device), sensor_idx, nbr_idx, nbr_weights, graph_tensors, edge_log_r,
+            s_scale=s_scale,
         )
-        hcr_c3, rm_c3 = compute_residual_mh_hcr(
+        rm_v_n = rm_v / s_scale[None, :]
+        frozen_tau_hcr = freeze_tau_on_val(np.max(rm_v_n, axis=1), pk_hcr_v, tau_anom, y3_val, np.linspace(1.2, 8.0, 69))
+
+        # Held-out test evaluation using FROZEN (tau_anom, frozen_tau_hcr)
+        pk_hcr, rm_t, pk_t = compute_residual_mh_hcr(
+            model, torch.tensor(X_te, device=device), torch.tensor(Hnom_te, device=device),
+            torch.tensor(H_te_obs, device=device), sensor_idx, nbr_idx, nbr_weights, graph_tensors, edge_log_r,
+            s_scale=s_scale,
+        )
+        rm_t_n = rm_t / s_scale[None, :]
+        max_rn = np.max(rm_t_n, axis=1)
+
+        pred = np.zeros_like(y3_te)
+        ia = max_rn >= tau_anom
+        pred[ia & (pk_hcr < frozen_tau_hcr)] = 1
+        pred[ia & (pk_hcr >= frozen_tau_hcr)] = 2
+        cm = confusion_matrix(y3_te, pred, labels=[0, 1, 2])
+
+        fault_idx = np.where(y3_te > 0)[0]
+        y_cyber = (y3_te[fault_idx] == 2).astype(int)
+        c2_start = len(test_s["H_c0_obs"]) + len(test_s["H_c1_obs"])
+
+        # Compound test events using frozen thresholds
+        X_c3, Hnom_c3, _ = make_residual_node_features(
+            test_s["H_c3_obs"], H_nom_24, sensor_idx, graph.node_elevation, graph.node_is_source, test_s["hr_c3"]
+        )
+        pk_hcr_c3, rm_c3, _ = compute_residual_mh_hcr(
             model, torch.tensor(X_c3, device=device), torch.tensor(Hnom_c3, device=device),
-            torch.tensor(sim["H_c3_obs"], device=device), sensor_idx, nbr_idx, nbr_weights, graph_tensors, edge_log_r
+            torch.tensor(test_s["H_c3_obs"], device=device), sensor_idx, nbr_idx, nbr_weights, graph_tensors, edge_log_r,
+            s_scale=s_scale,
         )
         rm_c3_n = rm_c3 / s_scale[None, :]
-        pk_c3 = np.argmax(rm_c3_n, axis=1)
-        c3_rate = float(np.mean((np.max(rm_c3_n, axis=1) >= tau_anom) & (hcr_c3[np.arange(len(rm_c3)), pk_c3] >= best_tau)))
+        c3_rate = float(np.mean((np.max(rm_c3_n, axis=1) >= tau_anom) & (pk_hcr_c3 >= frozen_tau_hcr)))
 
-        # Physical anomaly threshold in meters for plotting
-        tau_anom_m = float(np.percentile(np.max(cal_rm, axis=1), 98)) * 1.15
         return {
-            "anomaly_AUROC": round(anom_auroc, 4),
-            "burst_vs_cyber_AUROC": round(cyber_auroc, 4),
-            "macro_F1_3class": round(best_f1, 4),
-            "false_quarantine_rate": round(fqr, 4),
-            "cyber_sensor_pinpoint_acc": round(pinpoint, 4),
+            "anomaly_AUROC": round(float(roc_auc_score((y3_te > 0).astype(int), max_rn)), 4),
+            "burst_vs_cyber_AUROC": round(float(roc_auc_score(y_cyber, pk_hcr[fault_idx])), 4),
+            "macro_F1_3class": round(float(f1_score(y3_te, pred, average="macro")), 4),
+            "false_quarantine_rate": round(float(cm[1, 2] / max(np.sum(cm[1]), 1)), 4),
+            "burst_recall": round(float(cm[1, 1] / max(np.sum(cm[1]), 1)), 4),
+            "cyber_sensor_pinpoint_acc": round(float(np.mean(pk_t[c2_start:] == test_s["c2_targets"])), 4),
             "compound_cyber_detection_rate": round(c3_rate, 4),
-            "tau_anom_m": round(tau_anom_m, 3),
-            "tau_hcr": round(best_tau, 3),
-            "median_HCR_normal": round(float(np.median(peak_hcr[y_3 == 0])), 3),
-            "median_HCR_burst": round(float(np.median(peak_hcr[y_3 == 1])), 3),
-            "median_HCR_cyber": round(float(np.median(peak_hcr[y_3 == 2])), 3),
+            "frozen_tau_hcr": round(frozen_tau_hcr, 3),
+            "median_HCR_normal": round(float(np.median(pk_hcr[y3_te == 0])), 3),
+            "median_HCR_burst": round(float(np.median(pk_hcr[y3_te == 1])), 3),
+            "median_HCR_cyber": round(float(np.median(pk_hcr[y3_te == 2])), 3),
             "confusion_matrix": cm.tolist(),
-        }, peak_hcr, max_r_m
+        }, pk_hcr, np.max(rm_t, axis=1)
 
-    exp3: Dict[str, object] = {}
-    exp3["HydroPI_GNN"], hcr_pi, maxr_pi = eval_cp(pignn_full)
-    exp3["Vanilla_GNN"], hcr_van, maxr_van = eval_cp(gnn_vanilla)
-
-    # MLP leave-one-sensor-out baseline
-    with torch.no_grad():
-        S = len(sensor_idx)
-        dH_all_s = (H_all_obs[:, sensor_idx] - Hnom_all[:, sensor_idx]) / 3.0
-        hr_all_sc = np.column_stack([np.sin(2 * np.pi * hr_all / 24.0), np.cos(2 * np.pi * hr_all / 24.0)])
-        rm_mlp = np.zeros((len(H_all_obs), S), dtype=np.float32)
-        for s_i in range(S):
-            keep = np.ones((len(H_all_obs), S), dtype=np.float32)
-            keep[:, s_i] = 0.0
-            xin = torch.tensor(np.concatenate([dH_all_s * keep, keep, hr_all_sc], axis=1), dtype=torch.float32, device=device)
-            pred_h = Hnom_all[:, sensor_idx[s_i]] + mlp(xin, 0.0, 3.0)[:, sensor_idx[s_i]].cpu().numpy()
-            rm_mlp[:, s_i] = np.abs(H_all_obs[:, sensor_idx[s_i]] - pred_h)
-
-        dH_cal_s = (H_tr_noisy[:120, sensor_idx] - H_nom_tr[:120, sensor_idx]) / 3.0
-        hr_cal_sc = np.column_stack([np.sin(2 * np.pi * hr_tr[:120] / 24.0), np.cos(2 * np.pi * hr_tr[:120] / 24.0)])
-        rm_mlp_cal = np.zeros((120, S), dtype=np.float32)
-        for s_i in range(S):
-            keep = np.ones((120, S), dtype=np.float32)
-            keep[:, s_i] = 0.0
-            xin = torch.tensor(np.concatenate([dH_cal_s * keep, keep, hr_cal_sc], axis=1), dtype=torch.float32, device=device)
-            pred_h = H_nom_tr[:120, sensor_idx[s_i]] + mlp(xin, 0.0, 3.0)[:, sensor_idx[s_i]].cpu().numpy()
-            rm_mlp_cal[:, s_i] = np.abs(H_tr_noisy[:120, sensor_idx[s_i]] - pred_h)
-
-        s_sc = np.percentile(rm_mlp_cal, 95, axis=0) + 0.08
-        rm_m_n = rm_mlp / s_sc[None, :]
-        tau_m = float(np.percentile(np.max(rm_mlp_cal / s_sc[None, :], axis=1), 98)) * 1.15
-        hcr_m = np.zeros_like(rm_mlp)
-        for s_i in range(S):
-            nbr_r = np.sum(rm_mlp[:, nbr_idx[s_i]] * nbr_weights[s_i][None, :], axis=1)
-            hcr_m[:, s_i] = rm_mlp[:, s_i] / (0.08 + nbr_r)
-
-        max_mn = np.max(rm_m_n, axis=1)
-        pk_m = np.argmax(rm_m_n, axis=1)
-        pk_hcr_m = hcr_m[np.arange(len(rm_mlp)), pk_m]
-        fault_idx = np.where(y_3 > 0)[0]
-        y_cyber = (y_3[fault_idx] == 2).astype(int)
-        best_f1_m, best_cm_m = -1.0, None
-        for cand_tau in np.linspace(1.2, 8.0, 69):
-            pr = np.zeros_like(y_3)
-            ia = max_mn >= tau_m
-            pr[ia & (pk_hcr_m < cand_tau)] = 1
-            pr[ia & (pk_hcr_m >= cand_tau)] = 2
-            f1m = float(f1_score(y_3, pr, average="macro"))
-            if f1m > best_f1_m:
-                best_f1_m, best_cm_m = f1m, confusion_matrix(y_3, pr, labels=[0, 1, 2])
-        exp3["MLP_Baseline"] = {
-            "anomaly_AUROC": round(float(roc_auc_score((y_3 > 0).astype(int), max_mn)), 4),
-            "burst_vs_cyber_AUROC": round(float(roc_auc_score(y_cyber, pk_hcr_m[fault_idx])), 4),
-            "macro_F1_3class": round(best_f1_m, 4),
-            "false_quarantine_rate": round(float(best_cm_m[1, 2] / max(np.sum(best_cm_m[1]), 1)), 4),
-            "cyber_sensor_pinpoint_acc": round(float(np.mean(pk_m[len(sim["H_c0_obs"]) + len(sim["H_c1_obs"]):] == sim["c2_targets"])), 4),
-            "confusion_matrix": best_cm_m.tolist(),
+    exp3: Dict[str, object] = {
+        "split_counts": {
+            "train_normal": int(len(H_tr)),
+            "cal_normal": 120,
+            "val_normal": int(len(val_s["H_c0_obs"])),
+            "val_burst": int(len(val_s["H_c1_obs"])),
+            "val_fdia": int(len(val_s["H_c2_obs"])),
+            "test_normal": int(len(test_s["H_c0_obs"])),
+            "test_burst": int(len(test_s["H_c1_obs"])),
+            "test_fdia": int(len(test_s["H_c2_obs"])),
+            "test_compound": int(len(test_s["H_c3_obs"])),
+            "val_median_drop_m": val_s["median_drop_m"],
+            "test_median_drop_m": test_s["median_drop_m"],
         }
+    }
+    exp3["HydroPI_GNN"], hcr_pi, maxr_pi = eval_gnn_zero_leakage(pignn_full)
+    exp3["Vanilla_GNN"], hcr_van, maxr_van = eval_gnn_zero_leakage(gnn_vanilla)
 
-    # PCA-SPE baseline
-    pca = PCA(n_components=0.95, random_state=seed)
-    pca.fit(H_tr_noisy[:, sensor_idx] - H_nom_tr[:, sensor_idx])
-    d_all_s = H_all_obs[:, sensor_idx] - Hnom_all[:, sensor_idx]
-    pca_res = np.abs(d_all_s - pca.inverse_transform(pca.transform(d_all_s)))
-    pca_cal_res = np.abs((H_tr_noisy[:120, sensor_idx] - H_nom_tr[:120, sensor_idx]) - pca.inverse_transform(pca.transform(H_tr_noisy[:120, sensor_idx] - H_nom_tr[:120, sensor_idx])))
-    tau_p = float(np.percentile(np.max(pca_cal_res, axis=1), 98)) * 1.15
-    pca_max = np.max(pca_res, axis=1)
-    pca_ratio = pca_max / (0.08 + np.mean(pca_res, axis=1))
-    best_f1_p, best_cm_p = -1.0, None
-    for cand_tau in np.linspace(1.2, 10.0, 69):
-        pr = np.zeros_like(y_3)
-        ia = pca_max >= tau_p
-        pr[ia & (pca_ratio < cand_tau)] = 1
-        pr[ia & (pca_ratio >= cand_tau)] = 2
-        f1m = float(f1_score(y_3, pr, average="macro"))
-        if f1m > best_f1_p:
-            best_f1_p, best_cm_p = f1m, confusion_matrix(y_3, pr, labels=[0, 1, 2])
-    exp3["PCA_SPE"] = {
-        "anomaly_AUROC": round(float(roc_auc_score((y_3 > 0).astype(int), pca_max)), 4),
-        "burst_vs_cyber_AUROC": round(float(roc_auc_score(y_cyber, pca_ratio[fault_idx])), 4),
-        "macro_F1_3class": round(best_f1_p, 4),
-        "false_quarantine_rate": round(float(best_cm_p[1, 2] / max(np.sum(best_cm_p[1]), 1)), 4),
-        "confusion_matrix": best_cm_p.tolist(),
+    # MLP quarantined leave-two-out zero-leakage baseline (exact same protocol as GNNs)
+    def mlp_rm_and_hcr(H_obs_arr: np.ndarray, Hnom_arr: np.ndarray, hr_arr: np.ndarray, s_scale: np.ndarray | None = None):
+        B = len(H_obs_arr)
+        S = len(sensor_idx)
+        dH_s = (H_obs_arr[:, sensor_idx] - Hnom_arr[:, sensor_idx]) / 3.0
+        hr_sc = np.column_stack([np.sin(2 * np.pi * hr_arr / 24.0), np.cos(2 * np.pi * hr_arr / 24.0)])
+        rm = np.zeros((B, S), dtype=np.float32)
+        with torch.no_grad():
+            for s_i in range(S):
+                keep = np.ones((B, S), dtype=np.float32)
+                keep[:, s_i] = 0.0
+                xin = torch.tensor(np.concatenate([dH_s * keep, keep, hr_sc], axis=1), dtype=torch.float32, device=device)
+                pred_h = Hnom_arr[:, sensor_idx[s_i]] + mlp(xin, 0.0, 3.0)[:, sensor_idx[s_i]].cpu().numpy()
+                rm[:, s_i] = np.abs(H_obs_arr[:, sensor_idx[s_i]] - pred_h)
+            pk = np.argmax(rm / s_scale[None, :], axis=1) if s_scale is not None else np.argmax(rm, axis=1)
+            k = nbr_idx.shape[1]
+            peer_q = np.zeros((B, k), dtype=np.float32)
+            for m in range(k):
+                keep = np.ones((B, S), dtype=np.float32)
+                j_arr = np.zeros(B, dtype=np.int64)
+                for b in range(B):
+                    s_star = int(pk[b])
+                    j_s = int(nbr_idx[s_star, m])
+                    j_arr[b] = j_s
+                    keep[b, s_star] = 0.0
+                    keep[b, j_s] = 0.0
+                xin = torch.tensor(np.concatenate([dH_s * keep, keep, hr_sc], axis=1), dtype=torch.float32, device=device)
+                pred_all = mlp(xin, 0.0, 3.0).cpu().numpy()
+                pred_j = Hnom_arr[np.arange(B), sensor_idx[j_arr]] + pred_all[np.arange(B), sensor_idx[j_arr]]
+                peer_q[:, m] = np.abs(H_obs_arr[np.arange(B), sensor_idx[j_arr]] - pred_j)
+        pk_hcr = np.array([rm[b, pk[b]] / (0.08 + float(np.sum(peer_q[b] * nbr_weights[pk[b]]))) for b in range(B)], dtype=np.float32)
+        return pk_hcr, rm, pk
+
+    _, rm_m_cal, _ = mlp_rm_and_hcr(H_tr_noisy[:120], H_nom_tr[:120], hr_tr[:120])
+    s_sc_m = np.percentile(rm_m_cal, 95, axis=0) + 0.08
+    tau_m = float(np.percentile(np.max(rm_m_cal / s_sc_m[None, :], axis=1), 98)) * 1.15
+
+    pk_hcr_mv, rm_mv, _ = mlp_rm_and_hcr(H_val_obs, Hnom_val, hr_val, s_scale=s_sc_m)
+    rm_mv_n = rm_mv / s_sc_m[None, :]
+    frozen_tau_m = freeze_tau_on_val(np.max(rm_mv_n, axis=1), pk_hcr_mv, tau_m, y3_val, np.linspace(1.2, 8.0, 69))
+
+    pk_hcr_mt, rm_mt, pk_mt = mlp_rm_and_hcr(H_te_obs, Hnom_te, hr_te, s_scale=s_sc_m)
+    rm_mt_n = rm_mt / s_sc_m[None, :]
+    max_mt = np.max(rm_mt_n, axis=1)
+    pr_m = np.zeros_like(y3_te)
+    ia_m = max_mt >= tau_m
+    pr_m[ia_m & (pk_hcr_mt < frozen_tau_m)] = 1
+    pr_m[ia_m & (pk_hcr_mt >= frozen_tau_m)] = 2
+    cm_m = confusion_matrix(y3_te, pr_m, labels=[0, 1, 2])
+    fault_idx = np.where(y3_te > 0)[0]
+    y_cyber = (y3_te[fault_idx] == 2).astype(int)
+    c2_start = len(test_s["H_c0_obs"]) + len(test_s["H_c1_obs"])
+    exp3["MLP_Baseline"] = {
+        "anomaly_AUROC": round(float(roc_auc_score((y3_te > 0).astype(int), max_mt)), 4),
+        "burst_vs_cyber_AUROC": round(float(roc_auc_score(y_cyber, pk_hcr_mt[fault_idx])), 4),
+        "macro_F1_3class": round(float(f1_score(y3_te, pr_m, average="macro")), 4),
+        "false_quarantine_rate": round(float(cm_m[1, 2] / max(np.sum(cm_m[1]), 1)), 4),
+        "burst_recall": round(float(cm_m[1, 1] / max(np.sum(cm_m[1]), 1)), 4),
+        "cyber_sensor_pinpoint_acc": round(float(np.mean(pk_mt[c2_start:] == test_s["c2_targets"])), 4),
+        "frozen_tau_hcr": round(frozen_tau_m, 3),
+        "confusion_matrix": cm_m.tolist(),
     }
 
-    for k, v in exp3.items():
+    # PCA-SPE zero-leakage baseline
+    pca = PCA(n_components=0.95, random_state=seed)
+    pca.fit(H_tr_noisy[:, sensor_idx] - H_nom_tr[:, sensor_idx])
+    pca_cal_res = np.abs((H_tr_noisy[:120, sensor_idx] - H_nom_tr[:120, sensor_idx]) - pca.inverse_transform(pca.transform(H_tr_noisy[:120, sensor_idx] - H_nom_tr[:120, sensor_idx])))
+    tau_p = float(np.percentile(np.max(pca_cal_res, axis=1), 98)) * 1.15
+
+    d_val_s = H_val_obs[:, sensor_idx] - Hnom_val[:, sensor_idx]
+    pca_val_res = np.abs(d_val_s - pca.inverse_transform(pca.transform(d_val_s)))
+    pca_val_max = np.max(pca_val_res, axis=1)
+    pca_val_ratio = pca_val_max / (0.08 + np.mean(pca_val_res, axis=1))
+    frozen_tau_p = freeze_tau_on_val(pca_val_max, pca_val_ratio, tau_p, y3_val, np.linspace(1.2, 10.0, 69))
+
+    d_te_s = H_te_obs[:, sensor_idx] - Hnom_te[:, sensor_idx]
+    pca_te_res = np.abs(d_te_s - pca.inverse_transform(pca.transform(d_te_s)))
+    pca_te_max = np.max(pca_te_res, axis=1)
+    pca_te_ratio = pca_te_max / (0.08 + np.mean(pca_te_res, axis=1))
+    pr_p = np.zeros_like(y3_te)
+    ia_p = pca_te_max >= tau_p
+    pr_p[ia_p & (pca_te_ratio < frozen_tau_p)] = 1
+    pr_p[ia_p & (pca_te_ratio >= frozen_tau_p)] = 2
+    cm_p = confusion_matrix(y3_te, pr_p, labels=[0, 1, 2])
+    exp3["PCA_SPE"] = {
+        "anomaly_AUROC": round(float(roc_auc_score((y3_te > 0).astype(int), pca_te_max)), 4),
+        "burst_vs_cyber_AUROC": round(float(roc_auc_score(y_cyber, pca_te_ratio[fault_idx])), 4),
+        "macro_F1_3class": round(float(f1_score(y3_te, pr_p, average="macro")), 4),
+        "false_quarantine_rate": round(float(cm_p[1, 2] / max(np.sum(cm_p[1]), 1)), 4),
+        "burst_recall": round(float(cm_p[1, 1] / max(np.sum(cm_p[1]), 1)), 4),
+        "frozen_tau_hcr": round(frozen_tau_p, 3),
+        "confusion_matrix": cm_p.tolist(),
+    }
+
+    for k in ["PCA_SPE", "MLP_Baseline", "Vanilla_GNN", "HydroPI_GNN"]:
+        v = exp3[k]
         print(
-            f"  [Exp 3] {k:14s} | Anom AUROC={v['anomaly_AUROC']:.4f} | Burst-vs-Cyber AUROC={v['burst_vs_cyber_AUROC']:.4f} | "
-            f"3-Class Macro-F1={v['macro_F1_3class']:.4f} | FQR={v['false_quarantine_rate']:.4f}"
+            f"  [Exp 3 Held-Out Test] {k:12s} | Anom={v['anomaly_AUROC']:.4f} | Burst-vs-Cyber={v['burst_vs_cyber_AUROC']:.4f} | "
+            f"Macro-F1={v['macro_F1_3class']:.4f} | FQR={v['false_quarantine_rate']:.4f} | BurstRec={v['burst_recall']:.4f} | tau={v['frozen_tau_hcr']}"
         )
 
     # ==================================================================
     # EXPERIMENT 4: Sensor Occlusion Resilience & Physics-Loss Ablation
-    # Evaluate on held-out burst + normal states so spatial hydraulic stress is genuinely tested!
     # ==================================================================
     print("[Exp 4] Running Sensor Occlusion & Physics-Loss Ablation across 0%, 20%, 40%, 60% dropout...")
-    H_eval_true = np.concatenate([sim["H_c0_true"][:45], sim["H_c1_true"][:45]], axis=0)
-    H_eval_obs = np.concatenate([sim["H_c0_obs"][:45], sim["H_c1_obs"][:45]], axis=0)
-    hr_eval = np.concatenate([sim["hr_c0"][:45], sim["hr_c1"][:45]], axis=0)
+    n_b_ev = min(45, len(test_s["H_c1_true"]))
+    H_eval_true = np.concatenate([test_s["H_c0_true"][:45], test_s["H_c1_true"][:n_b_ev]], axis=0)
+    H_eval_obs = np.concatenate([test_s["H_c0_obs"][:45], test_s["H_c1_obs"][:n_b_ev]], axis=0)
+    hr_eval = np.concatenate([test_s["hr_c0"][:45], test_s["hr_c1"][:n_b_ev]], axis=0)
     Hnom_eval = H_nom_24[hr_eval % 24]
     non_src = ~graph.node_is_source
     is_pipe = graph_tensors["edge_is_pipe"]
@@ -696,7 +764,6 @@ def run_experiments_3_and_4(seed: int = 42) -> Dict[str, object]:
                 "hw_physics_residual": round(float(np.mean(hw_list)), 4),
             }
 
-        # MLP baseline
         mlp_s, mlp_all = [], []
         dH_ev_s = (H_eval_obs[:, sensor_idx] - Hnom_eval[:, sensor_idx]) / 3.0
         hr_ev_sc = np.column_stack([np.sin(2 * np.pi * hr_eval / 24.0), np.cos(2 * np.pi * hr_eval / 24.0)])
@@ -731,7 +798,7 @@ def run_experiments_3_and_4(seed: int = 42) -> Dict[str, object]:
         json.dump(exp4, f, indent=2)
     np.savez_compressed(
         RESULTS_DIR / "exp3_hcr_distributions.npz",
-        y_3class=y_3,
+        y_3class=y3_te,
         hcr_pi=hcr_pi,
         maxr_pi=maxr_pi,
         hcr_van=hcr_van,

@@ -1,111 +1,111 @@
 {
   "HydroPI_GNN_Full": {
     "0%": {
-      "full_network_RMSE_m": 3.483,
-      "sensor_interp_RMSE_m": 0.397,
-      "hw_physics_residual": 0.1147
+      "full_network_RMSE_m": 2.954,
+      "sensor_interp_RMSE_m": 0.259,
+      "hw_physics_residual": 0.1138
     },
     "20%": {
-      "full_network_RMSE_m": 3.531,
-      "sensor_interp_RMSE_m": 3.418,
-      "hw_physics_residual": 0.1124
+      "full_network_RMSE_m": 3.009,
+      "sensor_interp_RMSE_m": 3.043,
+      "hw_physics_residual": 0.1116
     },
     "40%": {
-      "full_network_RMSE_m": 3.601,
-      "sensor_interp_RMSE_m": 3.673,
-      "hw_physics_residual": 0.1089
+      "full_network_RMSE_m": 3.077,
+      "sensor_interp_RMSE_m": 3.289,
+      "hw_physics_residual": 0.1085
     },
     "60%": {
-      "full_network_RMSE_m": 3.696,
-      "sensor_interp_RMSE_m": 3.86,
-      "hw_physics_residual": 0.1053
+      "full_network_RMSE_m": 3.169,
+      "sensor_interp_RMSE_m": 3.431,
+      "hw_physics_residual": 0.1047
     }
   },
   "PIGNN_MassOnly": {
     "0%": {
-      "full_network_RMSE_m": 3.76,
-      "sensor_interp_RMSE_m": 0.366,
-      "hw_physics_residual": 0.2279
+      "full_network_RMSE_m": 3.234,
+      "sensor_interp_RMSE_m": 0.243,
+      "hw_physics_residual": 0.2266
     },
     "20%": {
-      "full_network_RMSE_m": 3.775,
-      "sensor_interp_RMSE_m": 3.302,
-      "hw_physics_residual": 0.221
+      "full_network_RMSE_m": 3.251,
+      "sensor_interp_RMSE_m": 3.027,
+      "hw_physics_residual": 0.2195
     },
     "40%": {
-      "full_network_RMSE_m": 3.808,
-      "sensor_interp_RMSE_m": 3.635,
-      "hw_physics_residual": 0.2134
+      "full_network_RMSE_m": 3.273,
+      "sensor_interp_RMSE_m": 3.277,
+      "hw_physics_residual": 0.2122
     },
     "60%": {
-      "full_network_RMSE_m": 3.854,
-      "sensor_interp_RMSE_m": 3.793,
-      "hw_physics_residual": 0.2042
+      "full_network_RMSE_m": 3.327,
+      "sensor_interp_RMSE_m": 3.422,
+      "hw_physics_residual": 0.2036
     }
   },
   "PIGNN_HeadOnly": {
     "0%": {
-      "full_network_RMSE_m": 3.485,
-      "sensor_interp_RMSE_m": 0.395,
-      "hw_physics_residual": 0.1086
+      "full_network_RMSE_m": 2.964,
+      "sensor_interp_RMSE_m": 0.276,
+      "hw_physics_residual": 0.1077
     },
     "20%": {
-      "full_network_RMSE_m": 3.53,
-      "sensor_interp_RMSE_m": 3.406,
-      "hw_physics_residual": 0.1061
+      "full_network_RMSE_m": 3.015,
+      "sensor_interp_RMSE_m": 3.035,
+      "hw_physics_residual": 0.1053
     },
     "40%": {
-      "full_network_RMSE_m": 3.599,
-      "sensor_interp_RMSE_m": 3.653,
-      "hw_physics_residual": 0.1026
+      "full_network_RMSE_m": 3.083,
+      "sensor_interp_RMSE_m": 3.295,
+      "hw_physics_residual": 0.1023
     },
     "60%": {
-      "full_network_RMSE_m": 3.699,
-      "sensor_interp_RMSE_m": 3.822,
-      "hw_physics_residual": 0.0998
+      "full_network_RMSE_m": 3.182,
+      "sensor_interp_RMSE_m": 3.433,
+      "hw_physics_residual": 0.0993
     }
   },
   "Vanilla_GNN": {
     "0%": {
-      "full_network_RMSE_m": 3.703,
-      "sensor_interp_RMSE_m": 0.388,
-      "hw_physics_residual": 1.6626
+      "full_network_RMSE_m": 3.182,
+      "sensor_interp_RMSE_m": 0.275,
+      "hw_physics_residual": 1.6633
     },
     "20%": {
-      "full_network_RMSE_m": 3.725,
-      "sensor_interp_RMSE_m": 3.325,
-      "hw_physics_residual": 1.6549
+      "full_network_RMSE_m": 3.209,
+      "sensor_interp_RMSE_m": 3.038,
+      "hw_physics_residual": 1.6588
     },
     "40%": {
-      "full_network_RMSE_m": 3.77,
-      "sensor_interp_RMSE_m": 3.657,
-      "hw_physics_residual": 1.6468
+      "full_network_RMSE_m": 3.239,
+      "sensor_interp_RMSE_m": 3.292,
+      "hw_physics_residual": 1.651
     },
     "60%": {
-      "full_network_RMSE_m": 3.839,
-      "sensor_interp_RMSE_m": 3.797,
-      "hw_physics_residual": 1.6316
+      "full_network_RMSE_m": 3.312,
+      "sensor_interp_RMSE_m": 3.454,
+      "hw_physics_residual": 1.6348
     }
   },
   "MLP_Baseline": {
     "0%": {
-      "full_network_RMSE_m": 4.131,
-      "sensor_interp_RMSE_m": 2.46,
+      "full_network_RMSE_m": 3.778,
+      "sensor_interp_RMSE_m": 1.88,
       "hw_physics_residual": null
     },
     "20%": {
-      "full_network_RMSE_m": 4.14,
-      "sensor_interp_RMSE_m": 3.123,
+      "full_network_RMSE_m": 3.788,
+      "sensor_interp_RMSE_m": 2.753,
       "hw_physics_residual": null
     },
     "40%": {
-      "full_network_RMSE_m": 4.161,
-      "sensor_interp_RMSE_m": 3.48,
+      "full_network_RMSE_m": 3.8,
+      "sensor_interp_RMSE_m": 2.834,
       "hw_physics_residual": null
     },
     "60%": {
-      "full_network_RMSE_m": 4.18,
-      "sensor_interp_RMSE_m": 3.709,
+      "full_network_RMSE_m": 3.826,
+      "sensor_interp_RMSE_m": 3.17,
       "hw_physics_residual": null
     }
   }

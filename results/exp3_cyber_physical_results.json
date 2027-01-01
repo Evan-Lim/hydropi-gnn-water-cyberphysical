@@ -1,93 +1,110 @@
 {
+  "split_counts": {
+    "train_normal": 469,
+    "cal_normal": 120,
+    "val_normal": 60,
+    "val_burst": 32,
+    "val_fdia": 32,
+    "test_normal": 90,
+    "test_burst": 25,
+    "test_fdia": 25,
+    "test_compound": 25,
+    "val_median_drop_m": 7.91,
+    "test_median_drop_m": 12.17
+  },
   "HydroPI_GNN": {
-    "anomaly_AUROC": 0.9521,
-    "burst_vs_cyber_AUROC": 0.8646,
-    "macro_F1_3class": 0.8023,
-    "false_quarantine_rate": 0.0833,
-    "cyber_sensor_pinpoint_acc": 0.7917,
-    "compound_cyber_detection_rate": 0.2917,
-    "tau_anom_m": 20.689,
-    "tau_hcr": 1.9,
-    "median_HCR_normal": 1.783,
-    "median_HCR_burst": 1.588,
-    "median_HCR_cyber": 4.423,
+    "anomaly_AUROC": 0.9031,
+    "burst_vs_cyber_AUROC": 0.6576,
+    "macro_F1_3class": 0.6991,
+    "false_quarantine_rate": 0.12,
+    "burst_recall": 0.64,
+    "cyber_sensor_pinpoint_acc": 0.84,
+    "compound_cyber_detection_rate": 0.44,
+    "frozen_tau_hcr": 3.8,
+    "median_HCR_normal": 1.868,
+    "median_HCR_burst": 1.925,
+    "median_HCR_cyber": 4.102,
     "confusion_matrix": [
       [
         84,
-        1,
-        5
-      ],
-      [
-        0,
-        22,
+        4,
         2
       ],
       [
-        9,
-        2,
-        13
+        6,
+        16,
+        3
+      ],
+      [
+        7,
+        6,
+        12
       ]
     ]
   },
   "Vanilla_GNN": {
-    "anomaly_AUROC": 0.9456,
-    "burst_vs_cyber_AUROC": 0.8351,
-    "macro_F1_3class": 0.8082,
-    "false_quarantine_rate": 0.0833,
-    "cyber_sensor_pinpoint_acc": 0.8333,
-    "compound_cyber_detection_rate": 0.375,
-    "tau_anom_m": 22.294,
-    "tau_hcr": 1.9,
-    "median_HCR_normal": 1.844,
-    "median_HCR_burst": 1.537,
-    "median_HCR_cyber": 4.053,
+    "anomaly_AUROC": 0.9013,
+    "burst_vs_cyber_AUROC": 0.824,
+    "macro_F1_3class": 0.6734,
+    "false_quarantine_rate": 0.28,
+    "burst_recall": 0.44,
+    "cyber_sensor_pinpoint_acc": 0.84,
+    "compound_cyber_detection_rate": 0.72,
+    "frozen_tau_hcr": 2.4,
+    "median_HCR_normal": 1.742,
+    "median_HCR_burst": 1.728,
+    "median_HCR_cyber": 7.79,
     "confusion_matrix": [
       [
         86,
-        2,
-        2
+        3,
+        1
       ],
       [
-        2,
-        20,
-        2
+        7,
+        11,
+        7
       ],
       [
         8,
-        2,
+        3,
         14
       ]
     ]
   },
   "MLP_Baseline": {
-    "anomaly_AUROC": 0.9942,
-    "burst_vs_cyber_AUROC": 0.7205,
-    "macro_F1_3class": 0.7952,
-    "false_quarantine_rate": 0.2917,
-    "cyber_sensor_pinpoint_acc": 1.0,
+    "anomaly_AUROC": 0.9233,
+    "burst_vs_cyber_AUROC": 0.7584,
+    "macro_F1_3class": 0.73,
+    "false_quarantine_rate": 0.32,
+    "burst_recall": 0.48,
+    "cyber_sensor_pinpoint_acc": 0.92,
+    "frozen_tau_hcr": 4.0,
     "confusion_matrix": [
       [
-        88,
-        1,
+        89,
+        0,
         1
       ],
       [
-        0,
-        17,
-        7
+        5,
+        12,
+        8
       ],
       [
-        1,
-        6,
+        3,
+        5,
         17
       ]
     ]
   },
   "PCA_SPE": {
-    "anomaly_AUROC": 1.0,
-    "burst_vs_cyber_AUROC": 0.7934,
-    "macro_F1_3class": 0.8058,
-    "false_quarantine_rate": 0.2917,
+    "anomaly_AUROC": 0.9473,
+    "burst_vs_cyber_AUROC": 0.7424,
+    "macro_F1_3class": 0.7653,
+    "false_quarantine_rate": 0.28,
+    "burst_recall": 0.48,
+    "frozen_tau_hcr": 6.635,
     "confusion_matrix": [
       [
         88,
@@ -95,14 +112,14 @@
         0
       ],
       [
-        0,
-        17,
+        6,
+        12,
         7
       ],
       [
-        0,
-        6,
-        18
+        3,
+        2,
+        20
       ]
     ]
   }
